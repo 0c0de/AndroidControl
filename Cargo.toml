@@ -1,6 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["crates/protocol", "crates/adb", "crates/video", "crates/input", "crates/app"]
+members = [
+    "crates/protocol",
+    "crates/adb",
+    "crates/video",
+    "crates/input",
+    "crates/config",
+    "crates/app",
+    "crates/gui",
+]
 
 [profile.release]
 opt-level = 3

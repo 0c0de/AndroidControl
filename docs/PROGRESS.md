@@ -35,7 +35,9 @@ Rust 1.100, JDK 23, SDK Android 35, ffmpeg con dxva2/d3d11va, emulador
       (13 tests) en verde.
 
 ## Después — GUI (segunda sesión)
-- [x] Panel gráfico `ac --gui` (egui/eframe): listado de dispositivos con
+- [x] Panel gráfico como **ejecutable separado** `ac-gui.exe` (crate
+      `crates/gui`; hotkeys extraídos al crate compartido `ac-config`):
+      listado de dispositivos con
       actualización, presets de calidad/latencia, opciones de vídeo
       (códec, fps, bitrate, tamaño, puerto, HW, reconexión, Wi-Fi, grabación),
       conectar/desconectar, bench 10 s y log en vivo (lanza el espejo como hijo).

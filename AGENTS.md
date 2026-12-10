@@ -9,7 +9,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-server.ps1   # genera ser
 cargo build --release -p ac-app
 
 # Uso (con dispositivo/emulador conectado y autorizado en adb)
-target\release\ac.exe --gui                # panel gráfico (dispositivos, opciones, hotkeys)
+target\release\ac-gui.exe                  # panel gráfico separado (dispositivos, opciones, hotkeys)
 target\release\ac.exe                      # ventana de mirroring
 target\release\ac.exe --fps=60 --bitrate=8M --max-size=1920 --record=out.h264
 target\release\ac.exe --wifi               # adb tcpip + conexión por IP
@@ -28,6 +28,8 @@ target\release\ac.exe --bench 15           # bench contra dispositivo real
 - Prohibido: `todo!()`, stubs que fingen funcionar, cifras sin método.
 - Servidor: `server/src/com/acserver/Main.java`, proceso efímero en
   `/data/local/tmp/ac-server.dex` (no deja nada instalado).
-- GUI: `crates/app/src/gui.rs` (egui/eframe); hotkeys en `config.rs` +
-  `ac-hotkeys.conf` junto al ejecutable (formato `accion=Mod+Tecla`).
+- GUI: ejecutable separado `ac-gui` (`crates/gui`, egui/eframe) que lanza
+  `ac` como hijo (junto a él, `target/{release,debug}` o `$AC_EXE`); hotkeys
+  compartidos en el crate `ac-config` + `ac-hotkeys.conf` junto a los
+  ejecutables (formato `accion=Mod+Tecla`). `ac` NO tiene modo GUI.
 - Commits locales por avance verificado; no `git push`.

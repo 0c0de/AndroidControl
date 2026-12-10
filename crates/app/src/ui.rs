@@ -26,7 +26,7 @@ pub struct App {
     serial: Option<String>,
     fullscreen: bool,
     last_stats: Instant,
-    hotkeys: crate::config::HotkeyConfig,
+    hotkeys: ac_config::HotkeyConfig,
 }
 
 pub fn run(opts: &Opts) -> Result<(), String> {
@@ -53,7 +53,7 @@ pub fn run(opts: &Opts) -> Result<(), String> {
         }
     }
 
-    let hotkeys = crate::config::HotkeyConfig::load(&crate::config::config_path());
+    let hotkeys = ac_config::HotkeyConfig::load(&ac_config::config_path());
     for w in &hotkeys.warnings {
         eprintln!("ac: hotkeys: {w}");
     }
@@ -111,8 +111,8 @@ impl App {
         let alt = self.modifiers.contains(ModifiersState::ALT);
         let pressed = event.state == ElementState::Pressed;
 
-        // Configurable hotkeys (ac-hotkeys.conf, editable from the --gui panel)
-        let mask = crate::config::mods_mask(
+        // Configurable hotkeys (ac-hotkeys.conf, editable from the ac-gui panel)
+        let mask = ac_config::mods_mask(
             self.modifiers.contains(ModifiersState::SHIFT),
             self.modifiers.contains(ModifiersState::CONTROL),
             self.modifiers.contains(ModifiersState::ALT),

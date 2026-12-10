@@ -1,30 +1,54 @@
-//! Control panel (egui): devices, video/latency options, quality presets,
-//! hotkey editor with key capture, connect/disconnect and live log.
-//! It launches the mirror/bench modes of this same binary as a child.
+//! ac-gui — standalone control panel (egui): devices, video/latency
+//! options, quality presets, hotkey editor with key capture,
+//! connect/disconnect and live log. It launches the `ac` mirror binary
+//! as a child process (found next to this executable, see find_mirror_exe).
 
-use crate::cli::Opts;
 use ac_adb::{Adb, Device};
 use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
 const CODECS: [&str; 3] = ["h264", "h265", "av1"];
 
-pub fn run(opts: &Opts) -> Result<(), String> {
+fn main() -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([980.0, 760.0])
-            .with_title("ac — panel de control"),
+            .with_title("ac-gui — panel de control"),
         ..Default::default()
     };
-    let initial = opts.clone();
-    eframe::run_native(
-        "ac panel",
+    match eframe::run_native(
+        "ac-gui panel",
         options,
-        Box::new(move |_cc| Ok(Box::new(GuiApp::new(&initial)))),
-    )
-    .map_err(|e| e.to_string())
+        Box::new(|_cc| Ok(Box::new(GuiApp::new()))),
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("ac-gui: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Locate the `ac` mirror executable: $AC_EXE, alongside this GUI binary,
+/// or the usual cargo output locations (dev convenience).
+fn find_mirror_exe() -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) { "ac.exe" } else { "ac" };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("AC_EXE") {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(exe_name));
+            candidates.push(dir.join("..").join(exe_name));
+        }
+    }
+    candidates.push(PathBuf::from("target/release").join(exe_name));
+    candidates.push(PathBuf::from("target/debug").join(exe_name));
+    candidates.into_iter().find(|c| c.exists())
 }
 
 struct GuiApp {
@@ -52,13 +76,13 @@ struct GuiApp {
 }
 
 impl GuiApp {
-    fn new(opts: &Opts) -> Self {
-        let cfg = crate::config::HotkeyConfig::load(&crate::config::config_path());
-        let hotkey_texts = crate::config::ACTIONS
+    fn new() -> Self {
+        let cfg = ac_config::HotkeyConfig::load(&ac_config::config_path());
+        let hotkey_texts = ac_config::ACTIONS
             .iter()
             .map(|(id, label, _)| {
                 let text = cfg.bindings.get(*id).cloned().unwrap_or_else(|| {
-                    crate::config::ACTIONS
+                    ac_config::ACTIONS
                         .iter()
                         .find(|a| a.0 == *id)
                         .unwrap()
@@ -73,27 +97,19 @@ impl GuiApp {
         let mut app = Self {
             devices: Vec::new(),
             dev_rx: None,
-            selected: opts.serial.clone(),
-            codec_idx: match opts.codec {
-                ac_protocol::Codec::H264 => 0,
-                ac_protocol::Codec::H265 => 1,
-                ac_protocol::Codec::Av1 => 2,
-            },
-            fps: opts.fps,
-            bitrate_mbps: (opts.bitrate / 1_000_000).max(1),
-            max_size: opts.max_size,
-            original_size: opts.max_size == 0,
-            port: opts.port,
-            hw_decode: !opts.no_hw_decode,
-            reconnect: opts.reconnect,
-            wifi: opts.wifi,
-            demo: opts.demo,
-            record_enabled: opts.record.is_some(),
-            record_path: opts
-                .record
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "captura.h264".into()),
+            selected: None,
+            codec_idx: 0,
+            fps: 60,
+            bitrate_mbps: 8,
+            max_size: 1920,
+            original_size: false,
+            port: 27183,
+            hw_decode: true,
+            reconnect: true,
+            wifi: false,
+            demo: false,
+            record_enabled: false,
+            record_path: "captura.h264".into(),
             hotkey_texts,
             capturing: None,
             status: String::new(),
@@ -164,10 +180,10 @@ impl GuiApp {
             self.status = "Selecciona un dispositivo o activa el modo demo.".into();
             return;
         }
-        let exe = match std::env::current_exe() {
-            Ok(e) => e,
-            Err(e) => {
-                self.status = format!("No se puede localizar el ejecutable: {e}");
+        let exe = match find_mirror_exe() {
+            Some(e) => e,
+            None => {
+                self.status = "No se encuentra el ejecutable `ac` (cliente espejo).                     Compílalo con `cargo build --release -p ac-app` y deja ac.exe junto a ac-gui.exe,                     o define la variable AC_EXE.".into();
                 return;
             }
         };
@@ -265,10 +281,10 @@ impl GuiApp {
     }
 
     fn save_hotkeys(&mut self) {
-        let mut cfg = crate::config::HotkeyConfig::defaults();
+        let mut cfg = ac_config::HotkeyConfig::defaults();
         cfg.bindings.clear();
         for (id, _, text) in &self.hotkey_texts {
-            match crate::config::parse_binding(text) {
+            match ac_config::parse_binding(text) {
                 Ok(_) => {
                     cfg.bindings.insert(id.clone(), text.trim().to_string());
                 }
@@ -278,11 +294,11 @@ impl GuiApp {
                 }
             }
         }
-        match cfg.save(&crate::config::config_path()) {
+        match cfg.save(&ac_config::config_path()) {
             Ok(()) => {
                 self.status = format!(
                     "Hotkeys guardadas en {} (se aplican al lanzar una sesión nueva).",
-                    crate::config::config_path().display()
+                    ac_config::config_path().display()
                 )
             }
             Err(e) => self.status = format!("No se pudo guardar: {e}"),
@@ -460,7 +476,7 @@ impl GuiApp {
             }
             if ui.button("Restablecer valores por defecto").clicked() {
                 for (id, _, text) in &mut self.hotkey_texts {
-                    *text = crate::config::ACTIONS
+                    *text = ac_config::ACTIONS
                         .iter()
                         .find(|a| a.0 == *id)
                         .unwrap()
@@ -528,8 +544,8 @@ impl eframe::App for GuiApp {
             if cancel {
                 self.capturing = None;
             } else if let Some(text) = captured {
-                if let Ok(b) = crate::config::parse_binding(&text) {
-                    let canon = crate::config::format_binding(&b);
+                if let Ok(b) = ac_config::parse_binding(&text) {
+                    let canon = ac_config::format_binding(&b);
                     for (id, _, t) in &mut self.hotkey_texts {
                         if *id == action {
                             *t = canon.clone();

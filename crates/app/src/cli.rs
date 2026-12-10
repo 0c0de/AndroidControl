@@ -19,7 +19,6 @@ pub struct Opts {
     pub wifi: bool,
     pub host: Option<String>,
     pub help: bool,
-    pub gui: bool,
 }
 
 impl Default for Opts {
@@ -42,7 +41,6 @@ impl Default for Opts {
             wifi: false,
             host: None,
             help: false,
-            gui: false,
         }
     }
 }
@@ -65,7 +63,6 @@ pub fn usage() -> &'static str {
      --demo               synthetic test pattern, no device needed\n\
      --demo-size WxH      demo size (default 1280x720)\n\
      --bench N            headless benchmark for N seconds, then exit\n\
-     --gui                control panel (devices, options, hotkeys, presets)\n\
      -h, --help           this help\n\
      \nShortcuts: right-click=Back, middle-click/Home, Alt+H=Home, Alt+B=Back,\n\
      Alt+S=Recents, Alt+N=Notifications, Alt+Up/Down=Volume, F11=fullscreen.\n\
@@ -146,7 +143,6 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             "--no-hw-decode" => o.no_hw_decode = true,
             "--no-reconnect" => o.reconnect = false,
             "--wifi" => o.wifi = true,
-            "--gui" => o.gui = true,
             "--host" => o.host = Some(take(&mut i)?),
             other => return Err(format!("unknown option {other}")),
         }

@@ -27,15 +27,28 @@ name = "ac-app"
 version = "0.1.0"
 dependencies = [
  "ac-adb",
+ "ac-config",
  "ac-input",
  "ac-protocol",
  "ac-video",
  "arboard",
- "eframe",
- "egui",
  "pollster",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "ac-config"
+version = "0.1.0"
+
+[[package]]
+name = "ac-gui"
+version = "0.1.0"
+dependencies = [
+ "ac-adb",
+ "ac-config",
+ "eframe",
+ "egui",
 ]
 
 [[package]]

@@ -1,0 +1,7 @@
+[package]
+name = "ac-video"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ac-protocol = { path = "../protocol" }

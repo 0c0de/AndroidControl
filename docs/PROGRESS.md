@@ -1,0 +1,45 @@
+# Progreso
+
+Sesión única (autónoma). Entorno: Windows 11, Ryzen 5 3600X, RTX 5060 Ti,
+Rust 1.100, JDK 23, SDK Android 35, ffmpeg con dxva2/d3d11va, emulador
+`Medium_Phone_API_35` (sin dispositivo físico).
+
+## Hecho y verificado
+- [x] Fase skills (§2): revisión local + `npx skills find` (sin instalaciones
+      opacas); skill propia `perf-latencia`. Ver `docs/SKILLS.md`.
+- [x] Workspace Rust completo: `ac-protocol` (v1, tests de truncado),
+      `ac-adb`, `ac-video` (decoder ffmpeg con sonda HW real, slot capacidad 1,
+      recorder, stats), `ac-input` (mapeos puros), `ac-app` (winit+wgpu, CLI).
+- [x] Servidor Android Java (`app_process`, dex efímero): VirtualDisplay
+      AUTO_MIRROR + MediaCodec low-latency, inyección de entrada, ping/pong.
+      Hallazgos API 35 resueltos: paquete del shell para DisplayManager
+      (ctor hidden `(Context)` con wrapper antes de inicializar el global).
+- [x] Hito 1: conexión adb + despliegue + handshake (DeviceInfo/Config v1)
+      — verificado en emulador.
+- [x] Hito 2: vídeo en ventana — bench presenta frames (289 recibidos /
+      284 presentados); ventana smoke-test 9 s sin fallos.
+- [x] Hito 3: toque verificado en emulador (swipes del bench generan frames);
+      teclado/texto Unicode/scroll/botones Android implementados y con tests
+      de protocolo/mapeo (verificación individual en dispositivo: pendiente).
+- [x] Hito 4: decode HW real (dxva2; d3d11va no descarga en este ffmpeg —
+      verificado) + fallback software, ambos medidos. Render wgpu.
+- [x] Hito 5 (parcial): resize de ventana, reconexión implementada,
+      Wi-Fi (`--wifi`/`--host`) implementado. Rotación/reconexión/Wi-Fi en
+      hardware real: NO VERIFICADO (sin dispositivo físico).
+- [x] Hito 6 (parcial): grabación verificada (ffprobe lee el .h264 grabado);
+      portapapeles PC→dispositivo con fallback a tecleo; dispositivo→PC
+      bloqueado por permisos en API 35 (ver BLOCKED.md); arrastrar
+      ficheros/APK implementado (push+install), no probado en dispositivo.
+- [x] Hito 7: CLI completa, README, build release (4,4 MB).
+- [x] Calidad: `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`
+      (13 tests) en verde.
+
+## En curso / siguiente
+- Comparativa contra scrcpy en dispositivo físico (mismo bench).
+- Reducir recv→decodificado alimentando libavcodec por paquetes (sin parser
+  por pipe): principal deuda de latencia (~100–150 ms en emulador).
+- Audio (requiere token MediaProjection del usuario): BLOCKED.
+- Verificar en hardware real: rotación, Wi-Fi, teclado, portapapeles D→PC.
+
+## Pendiente que requiere al usuario
+Ver `docs/BLOCKED.md`.

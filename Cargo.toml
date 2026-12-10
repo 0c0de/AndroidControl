@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["crates/protocol", "crates/adb", "crates/video", "crates/input", "crates/app"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

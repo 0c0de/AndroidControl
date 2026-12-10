@@ -1,0 +1,19 @@
+[package]
+name = "ac-app"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "ac"
+path = "src/main.rs"
+
+[dependencies]
+ac-protocol = { path = "../protocol" }
+ac-adb = { path = "../adb" }
+ac-video = { path = "../video" }
+ac-input = { path = "../input" }
+winit = "0.30"
+wgpu = "24"
+pollster = "0.3"
+arboard = "3"
+

@@ -1,0 +1,8 @@
+target/
+server/build/
+*.raw
+rec*.h264
+bench*.txt
+win-*.txt
+build-err.txt
+emulator.log

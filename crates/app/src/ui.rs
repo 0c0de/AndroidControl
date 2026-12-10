@@ -1,0 +1,407 @@
+//! Window, rendering loop and input translation (winit ApplicationHandler).
+
+use crate::cli::Opts;
+use crate::gpu::Gpu;
+use crate::pipeline::Pipeline;
+use ac_input::{android_keycode_for_char, android_keycode_for_name, window_to_device};
+use ac_protocol::{android_key, ControlMsg, ServerMsg, TouchAction};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
+
+pub struct App {
+    pipeline: Arc<Pipeline>,
+    gpu: Option<Gpu>,
+    window: Option<Arc<Window>>,
+    server_rx: std::sync::mpsc::Receiver<ServerMsg>,
+    left_pressed: bool,
+    cursor: (f64, f64),
+    win_size: (f64, f64),
+    modifiers: ModifiersState,
+    serial: Option<String>,
+    fullscreen: bool,
+    last_stats: Instant,
+}
+
+pub fn run(opts: &Opts) -> Result<(), String> {
+    let pipeline = Pipeline::new();
+    let (ui_tx, ui_rx) = std::sync::mpsc::channel::<ServerMsg>();
+    let mut serial: Option<String> = None;
+    if opts.demo {
+        crate::pipeline::connect_demo(opts, &pipeline)?;
+    } else {
+        match crate::pipeline::connect_device(opts, &pipeline, ui_tx.clone()) {
+            Ok(s) => {
+                eprintln!("ac: connected to {s}");
+                serial = Some(s);
+            }
+            Err(e) => {
+                if !opts.reconnect {
+                    return Err(format!("connect failed: {e}"));
+                }
+                eprintln!("ac: initial connect failed ({e}); will retry in background");
+            }
+        }
+        if opts.reconnect {
+            spawn_reconnect(opts.clone(), pipeline.clone(), ui_tx);
+        }
+    }
+
+    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App {
+        pipeline,
+        gpu: None,
+        window: None,
+        server_rx: ui_rx,
+        left_pressed: false,
+        cursor: (0.0, 0.0),
+        win_size: (400.0, 800.0),
+        modifiers: ModifiersState::empty(),
+        serial,
+        fullscreen: false,
+        last_stats: Instant::now(),
+    };
+    let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
+    app.pipeline.shutdown();
+    result
+}
+
+fn spawn_reconnect(opts: Opts, pipeline: Arc<Pipeline>, ui_tx: std::sync::mpsc::Sender<ServerMsg>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if pipeline.disconnected.swap(false, Ordering::Relaxed) {
+            eprintln!("ac: reconnecting...");
+            match crate::pipeline::connect_device(&opts, &pipeline, ui_tx.clone()) {
+                Ok(s) => eprintln!("ac: reconnected to {s}"),
+                Err(e) => eprintln!("ac: reconnect failed: {e}"),
+            }
+        }
+    });
+}
+
+impl App {
+    fn frame_pos(&self, x: f64, y: f64) -> (u32, u32, u32, u32) {
+        let (fw, fh) = *self.pipeline.dims.lock().unwrap();
+        let (fw, fh) = if fw == 0 { (1080, 2400) } else { (fw, fh) };
+        let (dx, dy) = window_to_device(x, y, self.win_size.0, self.win_size.1, fw, fh);
+        (dx, dy, fw, fh)
+    }
+
+    fn touch(&self, action: TouchAction, pos: (f64, f64), pressure: u16) {
+        let (x, y, fw, fh) = self.frame_pos(pos.0, pos.1);
+        self.pipeline
+            .send_control(ac_input::touch(action, x, y, fw, fh, pressure));
+    }
+
+    fn handle_keyboard(&mut self, event: &winit::event::KeyEvent, target: &ActiveEventLoop) {
+        let ctrl = self.modifiers.contains(ModifiersState::CONTROL)
+            || self.modifiers.contains(ModifiersState::SUPER);
+        let alt = self.modifiers.contains(ModifiersState::ALT);
+        let pressed = event.state == ElementState::Pressed;
+
+        // Character keys & shortcuts
+        if let Key::Character(s) = &event.logical_key {
+            let c = s.chars().next().unwrap_or('\0');
+            if ctrl && c.eq_ignore_ascii_case(&'v') && pressed {
+                if let Ok(mut cb) = arboard::Clipboard::new() {
+                    if let Ok(text) = cb.get_text() {
+                        if !text.is_empty() {
+                            self.pipeline.send_control(ControlMsg::ClipboardSet(text));
+                        }
+                    }
+                }
+                return;
+            }
+            if ctrl && c.eq_ignore_ascii_case(&'q') && pressed {
+                target.exit();
+                return;
+            }
+            if alt && pressed {
+                let kc = match c.to_ascii_lowercase() {
+                    'h' => Some(android_key::HOME),
+                    'b' => Some(android_key::BACK),
+                    's' => Some(android_key::APP_SWITCH),
+                    'n' => Some(android_key::NOTIFICATION),
+                    'p' => Some(android_key::POWER),
+                    _ => None,
+                };
+                if let Some(k) = kc {
+                    self.pipeline.send_control(ControlMsg::AndroidKey(k));
+                    return;
+                }
+                if c == '↑' { /* handled via named below */ }
+            }
+            // Alt+ArrowUp/Down = volume (named keys, below)
+            if ctrl || alt || self.modifiers.contains(ModifiersState::SUPER) {
+                if let Some(code) = android_keycode_for_char(c) {
+                    self.pipeline.send_control(ControlMsg::Key {
+                        android_keycode: code,
+                        down: pressed,
+                        meta_state: meta_bits(&self.modifiers),
+                    });
+                    return;
+                }
+            }
+        }
+        // Named special keys
+        if let Key::Named(n) = &event.logical_key {
+            if alt && pressed {
+                match n {
+                    NamedKey::ArrowUp => {
+                        self.pipeline
+                            .send_control(ControlMsg::AndroidKey(android_key::VOLUME_UP));
+                        return;
+                    }
+                    NamedKey::ArrowDown => {
+                        self.pipeline
+                            .send_control(ControlMsg::AndroidKey(android_key::VOLUME_DOWN));
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if matches!(n, NamedKey::F11) && pressed {
+                if let Some(w) = &self.window {
+                    self.fullscreen = !self.fullscreen;
+                    w.set_fullscreen(if self.fullscreen {
+                        Some(Fullscreen::Borderless(None))
+                    } else {
+                        None
+                    });
+                }
+                return;
+            }
+            let name = format!("{n:?}").to_lowercase();
+            // Plain text (incl. space) goes via Text below; only forward keys.
+            if event.text.is_none() {
+                if let Some(code) = android_keycode_for_name(&name) {
+                    self.pipeline.send_control(ControlMsg::Key {
+                        android_keycode: code,
+                        down: pressed,
+                        meta_state: meta_bits(&self.modifiers),
+                    });
+                    return;
+                }
+            }
+        }
+        // Plain typed text (incl. Unicode) via IME/text events.
+        if pressed {
+            if let Some(text) = &event.text {
+                if !text.is_empty() && !ctrl && !alt {
+                    self.pipeline
+                        .send_control(ControlMsg::Text(text.to_string()));
+                }
+            }
+        }
+    }
+
+    fn handle_drop(&self, path: std::path::PathBuf) {
+        let serial = match &self.serial {
+            Some(s) => s.clone(),
+            None => {
+                eprintln!("ac: drop ignored (no device serial)");
+                return;
+            }
+        };
+        std::thread::spawn(move || {
+            let adb = match ac_adb::Adb::new() {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("ac: drop: {e}");
+                    return;
+                }
+            };
+            let name = path
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".into());
+            let remote = format!("/sdcard/Download/{name}");
+            eprintln!("ac: pushing {} -> {remote}", path.display());
+            if let Err(e) = adb.push(&serial, &path.to_string_lossy(), &remote) {
+                eprintln!("ac: push failed: {e}");
+                return;
+            }
+            if path
+                .extension()
+                .map(|e| e.eq_ignore_ascii_case("apk"))
+                .unwrap_or(false)
+            {
+                eprintln!("ac: installing APK...");
+                match adb.install(&serial, &path.to_string_lossy()) {
+                    Ok(_) => eprintln!("ac: APK installed"),
+                    Err(e) => eprintln!("ac: APK install failed: {e}"),
+                }
+            }
+        });
+    }
+}
+
+fn meta_bits(m: &ModifiersState) -> u32 {
+    // Android KeyEvent META_* bits (subset)
+    let mut v = 0u32;
+    if m.contains(ModifiersState::SHIFT) {
+        v |= 0x01;
+    }
+    if m.contains(ModifiersState::CONTROL) {
+        v |= 0x1000;
+    }
+    if m.contains(ModifiersState::ALT) {
+        v |= 0x02;
+    }
+    if m.contains(ModifiersState::SUPER) {
+        v |= 0x10000;
+    }
+    v
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = WindowAttributes::default()
+            .with_title("ac — Android mirror")
+            .with_inner_size(winit::dpi::Size::Logical(winit::dpi::LogicalSize::new(
+                400.0, 800.0,
+            )));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                eprintln!("ac: create_window failed: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+        let size = window.inner_size();
+        self.win_size = (size.width as f64, size.height as f64);
+        match Gpu::new(window.clone()) {
+            Ok(g) => self.gpu = Some(g),
+            Err(e) => {
+                eprintln!("ac: GPU init failed: {e}");
+                event_loop.exit();
+                return;
+            }
+        }
+        self.window = Some(window);
+    }
+
+    fn window_event(&mut self, target: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => target.exit(),
+            WindowEvent::Resized(size) => {
+                self.win_size = (size.width as f64, size.height as f64);
+                if let Some(g) = &mut self.gpu {
+                    g.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let frame = self.pipeline.slot.take();
+                if let Some(gpu) = &mut self.gpu {
+                    match &frame {
+                        Some(f) => {
+                            let _ = gpu.draw(Some(&f.rgba), f.width, f.height);
+                            self.pipeline.note_present(f);
+                        }
+                        None => {
+                            let _ = gpu.draw(None, 0, 0);
+                        }
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = (position.x, position.y);
+                if self.left_pressed {
+                    self.touch(TouchAction::Move, self.cursor, 600);
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => match button {
+                MouseButton::Left => {
+                    if state == ElementState::Pressed {
+                        self.left_pressed = true;
+                        self.touch(TouchAction::Down, self.cursor, 800);
+                        self.pipeline.send_control(ControlMsg::RequestKeyFrame);
+                    } else {
+                        self.left_pressed = false;
+                        self.touch(TouchAction::Up, self.cursor, 0);
+                    }
+                }
+                MouseButton::Right => {
+                    if state == ElementState::Pressed {
+                        self.pipeline
+                            .send_control(ControlMsg::AndroidKey(android_key::BACK));
+                    }
+                }
+                MouseButton::Middle if state == ElementState::Pressed => {
+                    self.pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::HOME));
+                }
+                _ => {}
+            },
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => ((x * 1000.0) as i32, (y * 1000.0) as i32),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        ((p.x * 1000.0 / 120.0) as i32, (p.y * 1000.0 / 120.0) as i32)
+                    }
+                };
+                let (x, y, fw, fh) = self.frame_pos(self.cursor.0, self.cursor.1);
+                self.pipeline.send_control(ControlMsg::Scroll {
+                    x,
+                    y,
+                    display_w: fw,
+                    display_h: fh,
+                    delta_x_milli: dx,
+                    delta_y_milli: dy,
+                });
+            }
+            WindowEvent::KeyboardInput { event, .. } => self.handle_keyboard(&event, target),
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = m.state();
+            }
+            WindowEvent::DroppedFile(path) => self.handle_drop(path),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _target: &ActiveEventLoop) {
+        // Device -> PC clipboard & info
+        while let Ok(msg) = self.server_rx.try_recv() {
+            match msg {
+                ServerMsg::Clipboard(text) => {
+                    if let Ok(mut cb) = arboard::Clipboard::new() {
+                        let _ = cb.set_text(text);
+                    }
+                }
+                ServerMsg::DeviceInfo {
+                    model,
+                    api,
+                    width,
+                    height,
+                } => {
+                    eprintln!("ac: device {model} (API {api}) {width}x{height}");
+                }
+                ServerMsg::Pong { .. } => {}
+            }
+        }
+        if let Some(w) = &self.window {
+            if self.pipeline.slot.has() {
+                w.request_redraw();
+            }
+        }
+        if self.last_stats.elapsed() >= Duration::from_secs(15)
+            && self.pipeline.frames_presented.load(Ordering::Relaxed) > 0
+        {
+            self.last_stats = Instant::now();
+            eprintln!(
+                "ac stats: {}",
+                self.pipeline.stats_snapshot().report().replace('\n', " | ")
+            );
+        }
+    }
+}

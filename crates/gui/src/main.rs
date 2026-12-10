@@ -104,6 +104,10 @@ struct GuiApp {
     demo: bool,
     record_enabled: bool,
     record_path: String,
+    show_advanced: bool,
+    device_kind: usize, // 0 = phone/tablet (touch), 1 = TV / Firestick
+    quality_idx: usize, // 0 fast, 1 balanced, 2 good
+    ip_text: String,
     hotkey_texts: Vec<(String, String, String)>, // id, label, binding text
     capturing: Option<String>,
     status: String,
@@ -155,6 +159,10 @@ impl GuiApp {
             demo: false,
             record_enabled: false,
             record_path: "captura.h264".into(),
+            show_advanced: false,
+            device_kind: 0,
+            quality_idx: 1,
+            ip_text: String::new(),
             hotkey_texts,
             capturing: None,
             status: String::new(),
@@ -430,14 +438,61 @@ impl GuiApp {
         }
     }
 
+    fn apply_device_kind(&mut self, kind: usize) {
+        self.device_kind = kind;
+        self.codec_idx = 0;
+        self.fps = 60;
+        self.original_size = false;
+        match kind {
+            1 => {
+                self.bitrate_mbps = 12;
+                self.max_size = 1920;
+                self.status = "Modo TV/Firestick: usa las flechas del teclado y Enter para moverte, y clic derecho o Retroceso para volver atrás.".into();
+            }
+            _ => {
+                self.bitrate_mbps = 8;
+                self.max_size = 1920;
+                self.status = "Modo móvil/tablet: haz clic para tocar y arrastra para deslizar, como con el dedo.".into();
+            }
+        }
+    }
+
+    fn connect_by_ip(&mut self) {
+        let ip = self.ip_text.trim().to_string();
+        if ip.is_empty() {
+            self.status =
+                "Escribe la dirección IP de tu móvil/TV/Firestick (por ejemplo 192.168.1.50)."
+                    .into();
+            return;
+        }
+        let target = if ip.contains(':') {
+            ip.clone()
+        } else {
+            format!("{ip}:5555")
+        };
+        self.status = format!(
+            "Conectando a {target} por Wi-Fi… si el televisor/móvil pregunta, acepta la conexión."
+        );
+        let (tx, rx) = mpsc::channel();
+        self.dev_rx = Some(rx);
+        std::thread::spawn(move || {
+            if let Ok(adb) = Adb::new() {
+                let _ = adb.connect(&target);
+                std::thread::sleep(Duration::from_millis(600));
+                let devs = adb.devices().unwrap_or_default();
+                let _ = tx.send(devs);
+            }
+        });
+    }
+
     fn ui_body(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("ac — panel de control");
+            ui.heading("ac — controla tu móvil, tablet o TV desde el PC");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.child.is_some() {
                     ui.colored_label(egui::Color32::GREEN, "● EN SESIÓN");
                 } else {
-                    ui.colored_label(egui::Color32::GRAY, "○ detenido");
+                    ui.colored_label(egui::Color32::GRAY, "\u{25cb} detenido");
                 }
             });
         });
@@ -446,15 +501,16 @@ impl GuiApp {
         }
         ui.separator();
 
-        ui.heading("Dispositivo");
+        // ---- Step 1: pick the device ----
+        ui.heading("1 · Elige tu dispositivo");
         ui.horizontal(|ui| {
-            if ui.button("Actualizar").clicked() {
+            if ui.button("\u{1f504} Buscar dispositivos").clicked() {
                 self.refresh_devices();
             }
             let label = self
                 .selected
                 .clone()
-                .unwrap_or_else(|| "— ninguno —".into());
+                .unwrap_or_else(|| "— ninguno todavía —".into());
             egui::ComboBox::from_label("Dispositivo")
                 .selected_text(label)
                 .show_ui(ui, |ui| {
@@ -468,192 +524,318 @@ impl GuiApp {
                         ui.selectable_value(&mut self.selected, Some(d.serial.clone()), text);
                     }
                 });
-            if self.devices.is_empty() {
-                ui.label(
-                    "(sin dispositivos: conecta un móvil con depuración USB o inicia un emulador)",
-                );
+        });
+        if let Some(sel) = &self.selected {
+            let name = self
+                .devices
+                .iter()
+                .find(|d| &d.serial == sel)
+                .and_then(|d| d.model.clone())
+                .unwrap_or_else(|| sel.clone());
+            ui.colored_label(
+                egui::Color32::GREEN,
+                format!("\u{2713} {name}: listo para conectar."),
+            );
+        } else if self.devices.is_empty() {
+            ui.label(
+                "No veo ningún dispositivo. Conecta el móvil/tablet por cable USB (con la depuración activada), enciende la TV/Firestick, o usa la conexión por IP de abajo.",
+            );
+        }
+        ui.horizontal(|ui| {
+            ui.label("Conectar por Wi-Fi (IP):");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.ip_text)
+                    .hint_text("192.168.1.50")
+                    .desired_width(150.0),
+            );
+            if ui.button("Conectar por IP").clicked() {
+                self.connect_by_ip();
             }
         });
 
-        ui.separator();
-        ui.heading("Calidad / latencia (presets)");
+        // ---- Step 2: what are you controlling? ----
+        ui.heading("2 · ¿Qué vas a controlar?");
         ui.horizontal(|ui| {
-            if ui.button("⚡ Latencia mínima").clicked() {
+            if ui
+                .selectable_label(self.device_kind == 0, "\u{1f4f1} Móvil / tablet (táctil)")
+                .clicked()
+            {
+                self.apply_device_kind(0);
+            }
+            if ui
+                .selectable_label(
+                    self.device_kind == 1,
+                    "\u{1f4fa} TV / Firestick (con mando)",
+                )
+                .clicked()
+            {
+                self.apply_device_kind(1);
+            }
+        });
+        ui.label(if self.device_kind == 1 {
+            "En la TV no hay pantalla táctil: mu\u{00e9}vete con las flechas del teclado y Enter; clic derecho = Atrás."
+        } else {
+            "El ratón actúa como tu dedo: clic para tocar, arrastrar para deslizar."
+        });
+
+        // ---- Step 3: picture quality ----
+        ui.heading("3 · Calidad de imagen");
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(self.quality_idx == 0, "⚡ Rápida (menos lag)")
+                .clicked()
+            {
+                self.quality_idx = 0;
                 self.preset("latency");
             }
-            if ui.button("Equilibrado").clicked() {
+            if ui
+                .selectable_label(self.quality_idx == 1, "Equilibrada")
+                .clicked()
+            {
+                self.quality_idx = 1;
                 self.preset("balanced");
             }
-            if ui.button("Calidad máxima").clicked() {
+            if ui
+                .selectable_label(self.quality_idx == 2, "✨ Buena (más nítida)")
+                .clicked()
+            {
+                self.quality_idx = 2;
                 self.preset("quality");
             }
-            if ui.button("Fluido 120 fps").clicked() {
-                self.preset("smooth120");
-            }
-        });
-        ui.label(
-            "Latencia: H.264 + 60 fps + bitrate/tamaño bajos. Calidad: H.265 + bitrate alto + tamaño original.",
-        );
-
-        ui.heading("Vídeo");
-        egui::Grid::new("video_grid").num_columns(2).show(ui, |ui| {
-            ui.label("Códec");
-            egui::ComboBox::from_id_salt("codec")
-                .selected_text(CODECS[self.codec_idx])
-                .show_ui(ui, |ui| {
-                    for (i, c) in CODECS.iter().enumerate() {
-                        ui.selectable_value(&mut self.codec_idx, i, *c);
-                    }
-                });
-            ui.end_row();
-            ui.label("FPS");
-            ui.add(egui::Slider::new(&mut self.fps, 10..=120).text(""));
-            ui.end_row();
-            ui.label("Bitrate (Mbps)");
-            ui.add(egui::Slider::new(&mut self.bitrate_mbps, 1..=50).text(""));
-            ui.end_row();
-            ui.label("Tamaño máx. (px, 0 = original)");
-            ui.horizontal(|ui| {
-                ui.add_enabled(
-                    !self.original_size,
-                    egui::DragValue::new(&mut self.max_size)
-                        .range(240..=4320)
-                        .speed(10),
-                );
-                ui.checkbox(&mut self.original_size, "original");
-            });
-            ui.end_row();
-            ui.label("Puerto local");
-            ui.add(egui::DragValue::new(&mut self.port).range(1024..=65535));
-            ui.end_row();
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.hw_decode, "Decodificación HW");
-            ui.checkbox(
-                &mut self.decoder_ffmpeg,
-                "Decodificador ffmpeg (no Media Foundation)",
-            );
-            ui.checkbox(&mut self.stats_title, "Mostrar latencia en el título");
-            ui.checkbox(&mut self.inject_swipes, "Bench: inyectar swipes");
-            ui.label("Nitidez GPU:");
-            if ui
-                .add(egui::Slider::new(&mut self.sharpen, 0.0..=1.0).text("0=off"))
-                .changed()
-            {
-                self.save_color_file();
-            }
-            ui.checkbox(&mut self.reconnect, "Reconexión automática");
-            ui.checkbox(&mut self.wifi, "Wi-Fi (adb tcpip)");
-            ui.checkbox(&mut self.demo, "Modo demo (sin dispositivo)");
         });
 
-        ui.heading("Color (en tiempo real)");
-        ui.label("Se aplica al instante a la ventana de espejo (sin reconectar).");
-        let mut color_changed = false;
-        egui::Grid::new("color_grid").num_columns(2).show(ui, |ui| {
-            ui.label("Brillo");
-            color_changed |= ui
-                .add(egui::Slider::new(&mut self.brightness, -0.5..=0.5))
-                .changed();
-            ui.end_row();
-            ui.label("Contraste");
-            color_changed |= ui
-                .add(egui::Slider::new(&mut self.contrast, 0.5..=1.5))
-                .changed();
-            ui.end_row();
-            ui.label("Saturación");
-            color_changed |= ui
-                .add(egui::Slider::new(&mut self.saturation, 0.0..=2.0))
-                .changed();
-            ui.end_row();
-            ui.label("Gamma");
-            color_changed |= ui
-                .add(egui::Slider::new(&mut self.gamma, 0.4..=2.2))
-                .changed();
-            ui.end_row();
-        });
-        if ui.button("Restablecer color").clicked() {
-            self.brightness = 0.0;
-            self.contrast = 1.0;
-            self.saturation = 1.0;
-            self.gamma = 1.0;
-            self.sharpen = 0.35;
-            color_changed = true;
-        }
-        if color_changed {
-            self.save_color_file();
-        }
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.record_enabled, "Grabar flujo a");
-            ui.add_enabled(
-                self.record_enabled,
-                egui::TextEdit::singleline(&mut self.record_path).desired_width(220.0),
-            );
-            ui.label("(.h264; remux: ffmpeg -i f -c copy f.mp4)");
-        });
-
-        ui.separator();
-        ui.heading("Atajos de teclado (hotkeys)");
-        ui.label("Formato: Modificador+Tecla (Ctrl/Alt/Shift/Super). Guarda y la próxima sesión los usará.");
-        for (id, label, text) in &mut self.hotkey_texts {
-            ui.horizontal(|ui| {
-                ui.label(label.clone());
-                ui.add(egui::TextEdit::singleline(text).desired_width(130.0));
-                let capturing_this = self.capturing.as_deref() == Some(id.as_str());
-                let btn = if capturing_this {
-                    "▸ pulsa una tecla… (Esc cancela)"
-                } else {
-                    "⌨ Capturar"
-                };
-                if ui.button(btn).clicked() {
-                    self.capturing = if capturing_this {
-                        None
-                    } else {
-                        Some(id.clone())
-                    };
-                }
-            });
-        }
-        ui.horizontal(|ui| {
-            if ui.button("Guardar hotkeys").clicked() {
-                self.save_hotkeys();
-            }
-            if ui.button("Restablecer valores por defecto").clicked() {
-                for (id, _, text) in &mut self.hotkey_texts {
-                    *text = ac_config::ACTIONS
-                        .iter()
-                        .find(|a| a.0 == *id)
-                        .unwrap()
-                        .2
-                        .to_string();
-                }
-                self.status =
-                    "Valores por defecto cargados (pulsa Guardar para escribirlos).".into();
-            }
-        });
-
+        // ---- Connect (the one big button) ----
         ui.separator();
         ui.horizontal(|ui| {
             let running = self.child.is_some();
             if ui
-                .add_enabled(!running, egui::Button::new("▶ Conectar / ver pantalla"))
+                .add_enabled(
+                    !running,
+                    egui::Button::new(
+                        egui::RichText::new(if self.demo {
+                            "\u{25b6} Abrir el modo demo"
+                        } else {
+                            "\u{25b6} Conectar y ver la pantalla"
+                        })
+                        .size(20.0),
+                    )
+                    .min_size(egui::vec2(280.0, 48.0)),
+                )
                 .clicked()
             {
                 self.spawn_child(0);
             }
             if ui
-                .add_enabled(running, egui::Button::new("■ Desconectar"))
+                .add_enabled(
+                    running,
+                    egui::Button::new(egui::RichText::new("■ Desconectar").size(20.0))
+                        .min_size(egui::vec2(160.0, 48.0)),
+                )
                 .clicked()
             {
                 self.stop_child();
             }
+        });
+        ui.label("Al conectar se abrirá una ventana con la pantalla de tu equipo: ahí se usa el ratón y el teclado.");
+
+        // ---- Advanced options (opt-in) ----
+        ui.separator();
+        ui.checkbox(
+            &mut self.show_advanced,
+            "⚙ Mostrar opciones avanzadas (códec, fps, puerto, hotkeys, color…)",
+        );
+        if self.show_advanced {
+            ui.heading("Calidad / latencia (presets)");
+            ui.horizontal(|ui| {
+                if ui.button("⚡ Latencia mínima").clicked() {
+                    self.preset("latency");
+                }
+                if ui.button("Equilibrado").clicked() {
+                    self.preset("balanced");
+                }
+                if ui.button("Calidad máxima").clicked() {
+                    self.preset("quality");
+                }
+                if ui.button("Fluido 120 fps").clicked() {
+                    self.preset("smooth120");
+                }
+            });
+            ui.label(
+            "Latencia: H.264 + 60 fps + bitrate/tamaño bajos. Calidad: H.265 + bitrate alto + tamaño original.",
+        );
+
+            ui.heading("Vídeo");
+            egui::Grid::new("video_grid").num_columns(2).show(ui, |ui| {
+                ui.label("Códec");
+                egui::ComboBox::from_id_salt("codec")
+                    .selected_text(CODECS[self.codec_idx])
+                    .show_ui(ui, |ui| {
+                        for (i, c) in CODECS.iter().enumerate() {
+                            ui.selectable_value(&mut self.codec_idx, i, *c);
+                        }
+                    });
+                ui.end_row();
+                ui.label("FPS");
+                ui.add(egui::Slider::new(&mut self.fps, 10..=120).text(""));
+                ui.end_row();
+                ui.label("Bitrate (Mbps)");
+                ui.add(egui::Slider::new(&mut self.bitrate_mbps, 1..=50).text(""));
+                ui.end_row();
+                ui.label("Tamaño máx. (px, 0 = original)");
+                ui.horizontal(|ui| {
+                    ui.add_enabled(
+                        !self.original_size,
+                        egui::DragValue::new(&mut self.max_size)
+                            .range(240..=4320)
+                            .speed(10),
+                    );
+                    ui.checkbox(&mut self.original_size, "original");
+                });
+                ui.end_row();
+                ui.label("Puerto local");
+                ui.add(egui::DragValue::new(&mut self.port).range(1024..=65535));
+                ui.end_row();
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.hw_decode, "Decodificación HW");
+                ui.checkbox(
+                    &mut self.decoder_ffmpeg,
+                    "Decodificador ffmpeg (no Media Foundation)",
+                );
+                ui.checkbox(&mut self.stats_title, "Mostrar latencia en el título");
+                ui.checkbox(&mut self.inject_swipes, "Bench: inyectar swipes");
+                ui.label("Nitidez GPU:");
+                if ui
+                    .add(egui::Slider::new(&mut self.sharpen, 0.0..=1.0).text("0=off"))
+                    .changed()
+                {
+                    self.save_color_file();
+                }
+                ui.checkbox(&mut self.reconnect, "Reconexión automática");
+                ui.checkbox(&mut self.wifi, "Wi-Fi (adb tcpip)");
+                ui.checkbox(&mut self.demo, "Modo demo (sin dispositivo)");
+            });
+
+            ui.heading("Color (en tiempo real)");
+            ui.label("Se aplica al instante a la ventana de espejo (sin reconectar).");
+            let mut color_changed = false;
+            egui::Grid::new("color_grid").num_columns(2).show(ui, |ui| {
+                ui.label("Brillo");
+                color_changed |= ui
+                    .add(egui::Slider::new(&mut self.brightness, -0.5..=0.5))
+                    .changed();
+                ui.end_row();
+                ui.label("Contraste");
+                color_changed |= ui
+                    .add(egui::Slider::new(&mut self.contrast, 0.5..=1.5))
+                    .changed();
+                ui.end_row();
+                ui.label("Saturación");
+                color_changed |= ui
+                    .add(egui::Slider::new(&mut self.saturation, 0.0..=2.0))
+                    .changed();
+                ui.end_row();
+                ui.label("Gamma");
+                color_changed |= ui
+                    .add(egui::Slider::new(&mut self.gamma, 0.4..=2.2))
+                    .changed();
+                ui.end_row();
+            });
+            if ui.button("Restablecer color").clicked() {
+                self.brightness = 0.0;
+                self.contrast = 1.0;
+                self.saturation = 1.0;
+                self.gamma = 1.0;
+                self.sharpen = 0.35;
+                color_changed = true;
+            }
+            if color_changed {
+                self.save_color_file();
+            }
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.record_enabled, "Grabar flujo a");
+                ui.add_enabled(
+                    self.record_enabled,
+                    egui::TextEdit::singleline(&mut self.record_path).desired_width(220.0),
+                );
+                ui.label("(.h264; remux: ffmpeg -i f -c copy f.mp4)");
+            });
+
+            ui.heading("Atajos de teclado (hotkeys)");
+            ui.label("Formato: Modificador+Tecla (Ctrl/Alt/Shift/Super). Guarda y la próxima sesión los usará.");
+            for (id, label, text) in &mut self.hotkey_texts {
+                ui.horizontal(|ui| {
+                    ui.label(label.clone());
+                    ui.add(egui::TextEdit::singleline(text).desired_width(130.0));
+                    let capturing_this = self.capturing.as_deref() == Some(id.as_str());
+                    let btn = if capturing_this {
+                        "▸ pulsa una tecla… (Esc cancela)"
+                    } else {
+                        "⌨ Capturar"
+                    };
+                    if ui.button(btn).clicked() {
+                        self.capturing = if capturing_this {
+                            None
+                        } else {
+                            Some(id.clone())
+                        };
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Guardar hotkeys").clicked() {
+                    self.save_hotkeys();
+                }
+                if ui.button("Restablecer valores por defecto").clicked() {
+                    for (id, _, text) in &mut self.hotkey_texts {
+                        *text = ac_config::ACTIONS
+                            .iter()
+                            .find(|a| a.0 == *id)
+                            .unwrap()
+                            .2
+                            .to_string();
+                    }
+                    self.status =
+                        "Valores por defecto cargados (pulsa Guardar para escribirlos).".into();
+                }
+            });
+
+            ui.separator();
             if ui
-                .add_enabled(!running, egui::Button::new("📊 Bench 10 s"))
+                .add_enabled(
+                    self.child.is_none(),
+                    egui::Button::new("\u{1f4ca} Bench 10 s (medir latencia)"),
+                )
                 .clicked()
             {
                 self.spawn_child(10);
             }
-        });
+        }
+
+        // ---- Help ----
+        egui::CollapsingHeader::new("❓ Ayuda: cómo conectar paso a paso")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label("\u{1f4f1} Móvil o tablet por cable USB:");
+                ui.label("1. Ajustes > Sistema > Opciones de desarrollador > activa «Depuración USB».");
+                ui.label("2. Conecta el cable al PC y pulsa «Buscar dispositivos» aquí.");
+                ui.label("3. En el móvil, acepta el aviso «Permitir depuración USB» si aparece.");
+                ui.separator();
+                ui.label("\u{1f4f1} Móvil o tablet por Wi-Fi:");
+                ui.label("1. En Opciones de desarrollador activa «Depuración inalámbrica» (Android 11+).");
+                ui.label("2. Asegúrate de que el PC y el móvil están en la misma red Wi-Fi.");
+                ui.label("3. Escribe su dirección IP arriba (está en Ajustes > Wi-Fi > los detalles de tu red) y pulsa «Conectar por IP».");
+                ui.separator();
+                ui.label("\u{1f4fa} Android TV:");
+                ui.label("1. Ajustes > Preferencias del dispositivo > Opciones de desarrollador > «Depuración ADB» activada.");
+                ui.label("2. Lee su dirección IP en Ajustes > Red y con\u{00e9}ctala arriba con «Conectar por IP».");
+                ui.separator();
+                ui.label("\u{1f525} Firestick:");
+                ui.label("1. Ajustes > Mi Fire TV > Opciones de desarrollador > «Depuración ADB» activada.");
+                ui.label("2. Lee su dirección IP en Ajustes > Mi Fire TV > Acerca de > Red y con\u{00e9}ctala arriba.");
+                ui.separator();
+                ui.label("Controles en la ventana de espejo: clic = tocar, arrastrar = deslizar, rueda = scroll, clic derecho = atrás, clic central = inicio. En TV: flechas + Enter.");
+            });
     }
 }
 

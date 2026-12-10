@@ -78,6 +78,14 @@ Rust 1.100, JDK 23, SDK Android 35, ffmpeg con dxva2/d3d11va, emulador
       19 ms (1080p) / 31 ms (1920p); recepción→decodificado 1,4–6,5 ms.
       Detalle y método en BENCHMARKS.md.
 
+## Quinta sesión — GUI simple para usuario inexperto
+- [x] Rediseño de `ac-gui`: vista simple en 3 pasos (dispositivo → tipo de
+      equipo móvil/TV → calidad), botón grande de conectar, conexión por IP
+      para Wi-Fi/TV/Firestick y ayuda paso a paso colapsable.
+- [x] Todas las opciones avanzadas (códec, fps, puerto, decodificador,
+      hotkeys, color, bench) tras el check «Mostrar opciones avanzadas»
+      (desmarcado por defecto).
+
 ## En curso / siguiente
 - Comparativa contra scrcpy en dispositivo físico (mismo bench).
 - Reducir recv→decodificado alimentando libavcodec por paquetes (sin parser

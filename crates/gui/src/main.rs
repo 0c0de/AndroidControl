@@ -12,17 +12,130 @@ use std::time::Duration;
 
 const CODECS: [&str; 3] = ["h264", "h265", "av1"];
 
+// ---- Designer palette (dark, indigo accent) ----
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(99, 102, 241);
+const BG: egui::Color32 = egui::Color32::from_rgb(17, 19, 24);
+const CARD: egui::Color32 = egui::Color32::from_rgb(27, 30, 39);
+const CARD_BORDER: egui::Color32 = egui::Color32::from_rgb(52, 58, 74);
+const BTN: egui::Color32 = egui::Color32::from_rgb(38, 42, 54);
+const BTN_HOVER: egui::Color32 = egui::Color32::from_rgb(50, 56, 72);
+const INK: egui::Color32 = egui::Color32::from_rgb(230, 232, 240);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(156, 163, 175);
+
+fn apply_theme(ctx: &egui::Context) {
+    let mut style = egui::Style::default();
+    style.visuals.dark_mode = true;
+    style.visuals.panel_fill = BG;
+    style.visuals.window_fill = CARD;
+    style.visuals.extreme_bg_color = egui::Color32::from_rgb(13, 14, 18);
+    style.visuals.selection.bg_fill = ACCENT;
+    style.visuals.selection.stroke = egui::Stroke::new(1.0f32, egui::Color32::WHITE);
+    let w = &mut style.visuals.widgets;
+    w.noninteractive.bg_fill = CARD;
+    w.noninteractive.weak_bg_fill = CARD;
+    w.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, INK);
+    w.inactive.bg_fill = BTN;
+    w.inactive.weak_bg_fill = BTN;
+    w.inactive.fg_stroke = egui::Stroke::new(1.0f32, INK);
+    w.hovered.bg_fill = BTN_HOVER;
+    w.hovered.weak_bg_fill = BTN_HOVER;
+    w.hovered.fg_stroke = egui::Stroke::new(1.0f32, egui::Color32::WHITE);
+    w.active.bg_fill = ACCENT;
+    w.active.weak_bg_fill = ACCENT;
+    w.active.fg_stroke = egui::Stroke::new(1.0f32, egui::Color32::WHITE);
+    w.open.bg_fill = BTN_HOVER;
+    w.open.weak_bg_fill = BTN_HOVER;
+    for v in [
+        &mut w.noninteractive,
+        &mut w.inactive,
+        &mut w.hovered,
+        &mut w.active,
+        &mut w.open,
+    ] {
+        v.rounding = egui::Rounding::same(10.0);
+        v.expansion = 0.0;
+    }
+    style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+    style.spacing.button_padding = egui::vec2(16.0, 10.0);
+    style.spacing.window_margin = egui::Margin::same(18.0);
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(16.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, egui::FontId::proportional(27.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(13.5));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(13.0));
+    ctx.set_style(style);
+}
+
+/// Rounded card surface grouping a section of the panel (full width).
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::none()
+        .fill(CARD)
+        .stroke(egui::Stroke::new(1.0f32, CARD_BORDER))
+        .rounding(egui::Rounding::same(14.0))
+        .inner_margin(egui::Margin::same(14.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// Numbered step heading with an accent badge.
+fn step_heading(ui: &mut egui::Ui, num: &str, title: &str) {
+    ui.horizontal(|ui| {
+        egui::Frame::none()
+            .fill(ACCENT)
+            .rounding(egui::Rounding::same(10.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(num)
+                        .size(16.0)
+                        .strong()
+                        .color(egui::Color32::WHITE),
+                );
+            });
+        ui.label(egui::RichText::new(title).size(20.0).strong().color(INK));
+    });
+    ui.add_space(4.0);
+}
+
+/// Large segmented option button (selected = accent filled).
+fn seg_button(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
+    let fill = if selected { ACCENT } else { BTN };
+    let color = if selected { egui::Color32::WHITE } else { INK };
+    ui.add(
+        egui::Button::new(egui::RichText::new(text).size(16.0).color(color))
+            .fill(fill)
+            .rounding(egui::Rounding::same(10.0))
+            .min_size(egui::vec2(170.0, 44.0)),
+    )
+}
+
 fn main() -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([980.0, 760.0])
+            .with_inner_size([1020.0, 860.0])
             .with_title("ac-gui — panel de control"),
         ..Default::default()
     };
     match eframe::run_native(
         "ac-gui panel",
         options,
-        Box::new(|_cc| Ok(Box::new(GuiApp::new()))),
+        Box::new(|cc| {
+            apply_theme(&cc.egui_ctx);
+            Ok(Box::new(GuiApp::new()))
+        }),
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -487,7 +600,12 @@ impl GuiApp {
 
     fn ui_body(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("ac — controla tu móvil, tablet o TV desde el PC");
+            ui.label(
+                egui::RichText::new("ac — controla tu móvil, tablet o TV desde el PC")
+                    .size(24.0)
+                    .strong()
+                    .color(INK),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.child.is_some() {
                     ui.colored_label(egui::Color32::GREEN, "● EN SESIÓN");
@@ -502,141 +620,147 @@ impl GuiApp {
         ui.separator();
 
         // ---- Step 1: pick the device ----
-        ui.heading("1 · Elige tu dispositivo");
-        ui.horizontal(|ui| {
-            if ui.button("\u{1f504} Buscar dispositivos").clicked() {
-                self.refresh_devices();
-            }
-            let label = self
-                .selected
-                .clone()
-                .unwrap_or_else(|| "— ninguno todavía —".into());
-            egui::ComboBox::from_label("Dispositivo")
-                .selected_text(label)
-                .show_ui(ui, |ui| {
-                    for d in &self.devices {
-                        let text = format!(
-                            "{} · {} · {}",
-                            d.serial,
-                            d.model.clone().unwrap_or_default(),
-                            d.state
-                        );
-                        ui.selectable_value(&mut self.selected, Some(d.serial.clone()), text);
-                    }
-                });
-        });
-        if let Some(sel) = &self.selected {
-            let name = self
-                .devices
-                .iter()
-                .find(|d| &d.serial == sel)
-                .and_then(|d| d.model.clone())
-                .unwrap_or_else(|| sel.clone());
-            ui.colored_label(
-                egui::Color32::GREEN,
-                format!("\u{2713} {name}: listo para conectar."),
-            );
-        } else if self.devices.is_empty() {
-            ui.label(
+        card(ui, |ui| {
+            step_heading(ui, "1", "Elige tu dispositivo");
+            ui.horizontal(|ui| {
+                if ui.button("\u{1f504} Buscar dispositivos").clicked() {
+                    self.refresh_devices();
+                }
+                let label = self
+                    .selected
+                    .clone()
+                    .unwrap_or_else(|| "— ninguno todavía —".into());
+                egui::ComboBox::from_label("Dispositivo")
+                    .selected_text(label)
+                    .show_ui(ui, |ui| {
+                        for d in &self.devices {
+                            let text = format!(
+                                "{} · {} · {}",
+                                d.serial,
+                                d.model.clone().unwrap_or_default(),
+                                d.state
+                            );
+                            ui.selectable_value(&mut self.selected, Some(d.serial.clone()), text);
+                        }
+                    });
+            });
+            if let Some(sel) = &self.selected {
+                let name = self
+                    .devices
+                    .iter()
+                    .find(|d| &d.serial == sel)
+                    .and_then(|d| d.model.clone())
+                    .unwrap_or_else(|| sel.clone());
+                ui.colored_label(
+                    egui::Color32::GREEN,
+                    format!("\u{2713} {name}: listo para conectar."),
+                );
+            } else if self.devices.is_empty() {
+                ui.label(
                 "No veo ningún dispositivo. Conecta el móvil/tablet por cable USB (con la depuración activada), enciende la TV/Firestick, o usa la conexión por IP de abajo.",
             );
-        }
-        ui.horizontal(|ui| {
-            ui.label("Conectar por Wi-Fi (IP):");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.ip_text)
-                    .hint_text("192.168.1.50")
-                    .desired_width(150.0),
-            );
-            if ui.button("Conectar por IP").clicked() {
-                self.connect_by_ip();
             }
+            ui.horizontal(|ui| {
+                ui.label("Conectar por Wi-Fi (IP):");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.ip_text)
+                        .hint_text("192.168.1.50")
+                        .desired_width(150.0),
+                );
+                if ui.button("Conectar por IP").clicked() {
+                    self.connect_by_ip();
+                }
+            });
         });
 
         // ---- Step 2: what are you controlling? ----
-        ui.heading("2 · ¿Qué vas a controlar?");
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(self.device_kind == 0, "\u{1f4f1} Móvil / tablet (táctil)")
+        card(ui, |ui| {
+            step_heading(ui, "2", "¿Qué vas a controlar?");
+            ui.horizontal(|ui| {
+                if seg_button(
+                    ui,
+                    self.device_kind == 0,
+                    "\u{1f4f1} Móvil / tablet (táctil)",
+                )
                 .clicked()
-            {
-                self.apply_device_kind(0);
-            }
-            if ui
-                .selectable_label(
+                {
+                    self.apply_device_kind(0);
+                }
+                if seg_button(
+                    ui,
                     self.device_kind == 1,
                     "\u{1f4fa} TV / Firestick (con mando)",
                 )
                 .clicked()
-            {
-                self.apply_device_kind(1);
-            }
-        });
-        ui.label(if self.device_kind == 1 {
+                {
+                    self.apply_device_kind(1);
+                }
+            });
+            ui.label(if self.device_kind == 1 {
             "En la TV no hay pantalla táctil: mu\u{00e9}vete con las flechas del teclado y Enter; clic derecho = Atrás."
         } else {
             "El ratón actúa como tu dedo: clic para tocar, arrastrar para deslizar."
         });
+        });
 
         // ---- Step 3: picture quality ----
-        ui.heading("3 · Calidad de imagen");
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(self.quality_idx == 0, "⚡ Rápida (menos lag)")
-                .clicked()
-            {
-                self.quality_idx = 0;
-                self.preset("latency");
-            }
-            if ui
-                .selectable_label(self.quality_idx == 1, "Equilibrada")
-                .clicked()
-            {
-                self.quality_idx = 1;
-                self.preset("balanced");
-            }
-            if ui
-                .selectable_label(self.quality_idx == 2, "✨ Buena (más nítida)")
-                .clicked()
-            {
-                self.quality_idx = 2;
-                self.preset("quality");
-            }
-        });
-
-        // ---- Connect (the one big button) ----
-        ui.separator();
-        ui.horizontal(|ui| {
-            let running = self.child.is_some();
-            if ui
-                .add_enabled(
-                    !running,
-                    egui::Button::new(
-                        egui::RichText::new(if self.demo {
-                            "\u{25b6} Abrir el modo demo"
-                        } else {
-                            "\u{25b6} Conectar y ver la pantalla"
-                        })
-                        .size(20.0),
+        card(ui, |ui| {
+            step_heading(ui, "3", "Calidad de imagen");
+            ui.horizontal(|ui| {
+                if seg_button(ui, self.quality_idx == 0, "⚡ Rápida (menos lag)").clicked() {
+                    self.quality_idx = 0;
+                    self.preset("latency");
+                }
+                if seg_button(ui, self.quality_idx == 1, "Equilibrada").clicked() {
+                    self.quality_idx = 1;
+                    self.preset("balanced");
+                }
+                if seg_button(ui, self.quality_idx == 2, "✨ Buena (más nítida)").clicked() {
+                    self.quality_idx = 2;
+                    self.preset("quality");
+                }
+            });
+            // ---- Connect (the one big button, inside step 3 card) ----
+            ui.horizontal(|ui| {
+                let running = self.child.is_some();
+                if ui
+                    .add_enabled(
+                        !running,
+                        egui::Button::new(
+                            egui::RichText::new(if self.demo {
+                                "\u{25b6} Abrir el modo demo"
+                            } else {
+                                "\u{25b6} Conectar y ver la pantalla"
+                            })
+                            .size(20.0),
+                        )
+                        .fill(ACCENT)
+                        .rounding(egui::Rounding::same(12.0))
+                        .min_size(egui::vec2(320.0, 56.0)),
                     )
-                    .min_size(egui::vec2(280.0, 48.0)),
-                )
-                .clicked()
-            {
-                self.spawn_child(0);
-            }
-            if ui
-                .add_enabled(
-                    running,
-                    egui::Button::new(egui::RichText::new("■ Desconectar").size(20.0))
-                        .min_size(egui::vec2(160.0, 48.0)),
-                )
-                .clicked()
-            {
-                self.stop_child();
-            }
+                    .clicked()
+                {
+                    self.spawn_child(0);
+                }
+                if ui
+                    .add_enabled(
+                        running,
+                        egui::Button::new(
+                            egui::RichText::new("■ Desconectar")
+                                .size(20.0)
+                                .color(egui::Color32::from_rgb(252, 191, 191)),
+                        )
+                        .fill(egui::Color32::from_rgb(58, 36, 44))
+                        .rounding(egui::Rounding::same(12.0))
+                        .min_size(egui::vec2(170.0, 56.0)),
+                    )
+                    .clicked()
+                {
+                    self.stop_child();
+                }
+            });
+            ui.label("Al conectar se abrirá una ventana con la pantalla de tu equipo: ahí se usa el ratón y el teclado.");
         });
-        ui.label("Al conectar se abrirá una ventana con la pantalla de tu equipo: ahí se usa el ratón y el teclado.");
 
         // ---- Advanced options (opt-in) ----
         ui.separator();
@@ -645,175 +769,178 @@ impl GuiApp {
             "⚙ Mostrar opciones avanzadas (códec, fps, puerto, hotkeys, color…)",
         );
         if self.show_advanced {
-            ui.heading("Calidad / latencia (presets)");
-            ui.horizontal(|ui| {
-                if ui.button("⚡ Latencia mínima").clicked() {
-                    self.preset("latency");
-                }
-                if ui.button("Equilibrado").clicked() {
-                    self.preset("balanced");
-                }
-                if ui.button("Calidad máxima").clicked() {
-                    self.preset("quality");
-                }
-                if ui.button("Fluido 120 fps").clicked() {
-                    self.preset("smooth120");
-                }
-            });
-            ui.label(
+            card(ui, |ui| {
+                ui.heading("Calidad / latencia (presets)");
+                ui.horizontal(|ui| {
+                    if ui.button("⚡ Latencia mínima").clicked() {
+                        self.preset("latency");
+                    }
+                    if ui.button("Equilibrado").clicked() {
+                        self.preset("balanced");
+                    }
+                    if ui.button("Calidad máxima").clicked() {
+                        self.preset("quality");
+                    }
+                    if ui.button("Fluido 120 fps").clicked() {
+                        self.preset("smooth120");
+                    }
+                });
+                ui.label(
             "Latencia: H.264 + 60 fps + bitrate/tamaño bajos. Calidad: H.265 + bitrate alto + tamaño original.",
         );
 
-            ui.heading("Vídeo");
-            egui::Grid::new("video_grid").num_columns(2).show(ui, |ui| {
-                ui.label("Códec");
-                egui::ComboBox::from_id_salt("codec")
-                    .selected_text(CODECS[self.codec_idx])
-                    .show_ui(ui, |ui| {
-                        for (i, c) in CODECS.iter().enumerate() {
-                            ui.selectable_value(&mut self.codec_idx, i, *c);
-                        }
+                ui.heading("Vídeo");
+                egui::Grid::new("video_grid").num_columns(2).show(ui, |ui| {
+                    ui.label("Códec");
+                    egui::ComboBox::from_id_salt("codec")
+                        .selected_text(CODECS[self.codec_idx])
+                        .show_ui(ui, |ui| {
+                            for (i, c) in CODECS.iter().enumerate() {
+                                ui.selectable_value(&mut self.codec_idx, i, *c);
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("FPS");
+                    ui.add(egui::Slider::new(&mut self.fps, 10..=120).text(""));
+                    ui.end_row();
+                    ui.label("Bitrate (Mbps)");
+                    ui.add(egui::Slider::new(&mut self.bitrate_mbps, 1..=50).text(""));
+                    ui.end_row();
+                    ui.label("Tamaño máx. (px, 0 = original)");
+                    ui.horizontal(|ui| {
+                        ui.add_enabled(
+                            !self.original_size,
+                            egui::DragValue::new(&mut self.max_size)
+                                .range(240..=4320)
+                                .speed(10),
+                        );
+                        ui.checkbox(&mut self.original_size, "original");
                     });
-                ui.end_row();
-                ui.label("FPS");
-                ui.add(egui::Slider::new(&mut self.fps, 10..=120).text(""));
-                ui.end_row();
-                ui.label("Bitrate (Mbps)");
-                ui.add(egui::Slider::new(&mut self.bitrate_mbps, 1..=50).text(""));
-                ui.end_row();
-                ui.label("Tamaño máx. (px, 0 = original)");
-                ui.horizontal(|ui| {
-                    ui.add_enabled(
-                        !self.original_size,
-                        egui::DragValue::new(&mut self.max_size)
-                            .range(240..=4320)
-                            .speed(10),
-                    );
-                    ui.checkbox(&mut self.original_size, "original");
+                    ui.end_row();
+                    ui.label("Puerto local");
+                    ui.add(egui::DragValue::new(&mut self.port).range(1024..=65535));
+                    ui.end_row();
                 });
-                ui.end_row();
-                ui.label("Puerto local");
-                ui.add(egui::DragValue::new(&mut self.port).range(1024..=65535));
-                ui.end_row();
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.hw_decode, "Decodificación HW");
-                ui.checkbox(
-                    &mut self.decoder_ffmpeg,
-                    "Decodificador ffmpeg (no Media Foundation)",
-                );
-                ui.checkbox(&mut self.stats_title, "Mostrar latencia en el título");
-                ui.checkbox(&mut self.inject_swipes, "Bench: inyectar swipes");
-                ui.label("Nitidez GPU:");
-                if ui
-                    .add(egui::Slider::new(&mut self.sharpen, 0.0..=1.0).text("0=off"))
-                    .changed()
-                {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.hw_decode, "Decodificación HW");
+                    ui.checkbox(
+                        &mut self.decoder_ffmpeg,
+                        "Decodificador ffmpeg (no Media Foundation)",
+                    );
+                    ui.checkbox(&mut self.stats_title, "Mostrar latencia en el título");
+                    ui.checkbox(&mut self.inject_swipes, "Bench: inyectar swipes");
+                    ui.label("Nitidez GPU:");
+                    if ui
+                        .add(egui::Slider::new(&mut self.sharpen, 0.0..=1.0).text("0=off"))
+                        .changed()
+                    {
+                        self.save_color_file();
+                    }
+                    ui.checkbox(&mut self.reconnect, "Reconexión automática");
+                    ui.checkbox(&mut self.wifi, "Wi-Fi (adb tcpip)");
+                    ui.checkbox(&mut self.demo, "Modo demo (sin dispositivo)");
+                });
+
+                ui.heading("Color (en tiempo real)");
+                ui.label("Se aplica al instante a la ventana de espejo (sin reconectar).");
+                let mut color_changed = false;
+                egui::Grid::new("color_grid").num_columns(2).show(ui, |ui| {
+                    ui.label("Brillo");
+                    color_changed |= ui
+                        .add(egui::Slider::new(&mut self.brightness, -0.5..=0.5))
+                        .changed();
+                    ui.end_row();
+                    ui.label("Contraste");
+                    color_changed |= ui
+                        .add(egui::Slider::new(&mut self.contrast, 0.5..=1.5))
+                        .changed();
+                    ui.end_row();
+                    ui.label("Saturación");
+                    color_changed |= ui
+                        .add(egui::Slider::new(&mut self.saturation, 0.0..=2.0))
+                        .changed();
+                    ui.end_row();
+                    ui.label("Gamma");
+                    color_changed |= ui
+                        .add(egui::Slider::new(&mut self.gamma, 0.4..=2.2))
+                        .changed();
+                    ui.end_row();
+                });
+                if ui.button("Restablecer color").clicked() {
+                    self.brightness = 0.0;
+                    self.contrast = 1.0;
+                    self.saturation = 1.0;
+                    self.gamma = 1.0;
+                    self.sharpen = 0.35;
+                    color_changed = true;
+                }
+                if color_changed {
                     self.save_color_file();
                 }
-                ui.checkbox(&mut self.reconnect, "Reconexión automática");
-                ui.checkbox(&mut self.wifi, "Wi-Fi (adb tcpip)");
-                ui.checkbox(&mut self.demo, "Modo demo (sin dispositivo)");
-            });
-
-            ui.heading("Color (en tiempo real)");
-            ui.label("Se aplica al instante a la ventana de espejo (sin reconectar).");
-            let mut color_changed = false;
-            egui::Grid::new("color_grid").num_columns(2).show(ui, |ui| {
-                ui.label("Brillo");
-                color_changed |= ui
-                    .add(egui::Slider::new(&mut self.brightness, -0.5..=0.5))
-                    .changed();
-                ui.end_row();
-                ui.label("Contraste");
-                color_changed |= ui
-                    .add(egui::Slider::new(&mut self.contrast, 0.5..=1.5))
-                    .changed();
-                ui.end_row();
-                ui.label("Saturación");
-                color_changed |= ui
-                    .add(egui::Slider::new(&mut self.saturation, 0.0..=2.0))
-                    .changed();
-                ui.end_row();
-                ui.label("Gamma");
-                color_changed |= ui
-                    .add(egui::Slider::new(&mut self.gamma, 0.4..=2.2))
-                    .changed();
-                ui.end_row();
-            });
-            if ui.button("Restablecer color").clicked() {
-                self.brightness = 0.0;
-                self.contrast = 1.0;
-                self.saturation = 1.0;
-                self.gamma = 1.0;
-                self.sharpen = 0.35;
-                color_changed = true;
-            }
-            if color_changed {
-                self.save_color_file();
-            }
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.record_enabled, "Grabar flujo a");
-                ui.add_enabled(
-                    self.record_enabled,
-                    egui::TextEdit::singleline(&mut self.record_path).desired_width(220.0),
-                );
-                ui.label("(.h264; remux: ffmpeg -i f -c copy f.mp4)");
-            });
-
-            ui.heading("Atajos de teclado (hotkeys)");
-            ui.label("Formato: Modificador+Tecla (Ctrl/Alt/Shift/Super). Guarda y la próxima sesión los usará.");
-            for (id, label, text) in &mut self.hotkey_texts {
                 ui.horizontal(|ui| {
-                    ui.label(label.clone());
-                    ui.add(egui::TextEdit::singleline(text).desired_width(130.0));
-                    let capturing_this = self.capturing.as_deref() == Some(id.as_str());
-                    let btn = if capturing_this {
-                        "▸ pulsa una tecla… (Esc cancela)"
-                    } else {
-                        "⌨ Capturar"
-                    };
-                    if ui.button(btn).clicked() {
-                        self.capturing = if capturing_this {
-                            None
+                    ui.checkbox(&mut self.record_enabled, "Grabar flujo a");
+                    ui.add_enabled(
+                        self.record_enabled,
+                        egui::TextEdit::singleline(&mut self.record_path).desired_width(220.0),
+                    );
+                    ui.label("(.h264; remux: ffmpeg -i f -c copy f.mp4)");
+                });
+
+                ui.heading("Atajos de teclado (hotkeys)");
+                ui.label("Formato: Modificador+Tecla (Ctrl/Alt/Shift/Super). Guarda y la próxima sesión los usará.");
+                for (id, label, text) in &mut self.hotkey_texts {
+                    ui.horizontal(|ui| {
+                        ui.label(label.clone());
+                        ui.add(egui::TextEdit::singleline(text).desired_width(130.0));
+                        let capturing_this = self.capturing.as_deref() == Some(id.as_str());
+                        let btn = if capturing_this {
+                            "▸ pulsa una tecla… (Esc cancela)"
                         } else {
-                            Some(id.clone())
+                            "⌨ Capturar"
                         };
+                        if ui.button(btn).clicked() {
+                            self.capturing = if capturing_this {
+                                None
+                            } else {
+                                Some(id.clone())
+                            };
+                        }
+                    });
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Guardar hotkeys").clicked() {
+                        self.save_hotkeys();
+                    }
+                    if ui.button("Restablecer valores por defecto").clicked() {
+                        for (id, _, text) in &mut self.hotkey_texts {
+                            *text = ac_config::ACTIONS
+                                .iter()
+                                .find(|a| a.0 == *id)
+                                .unwrap()
+                                .2
+                                .to_string();
+                        }
+                        self.status =
+                            "Valores por defecto cargados (pulsa Guardar para escribirlos).".into();
                     }
                 });
-            }
-            ui.horizontal(|ui| {
-                if ui.button("Guardar hotkeys").clicked() {
-                    self.save_hotkeys();
-                }
-                if ui.button("Restablecer valores por defecto").clicked() {
-                    for (id, _, text) in &mut self.hotkey_texts {
-                        *text = ac_config::ACTIONS
-                            .iter()
-                            .find(|a| a.0 == *id)
-                            .unwrap()
-                            .2
-                            .to_string();
-                    }
-                    self.status =
-                        "Valores por defecto cargados (pulsa Guardar para escribirlos).".into();
+
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        self.child.is_none(),
+                        egui::Button::new("\u{1f4ca} Bench 10 s (medir latencia)"),
+                    )
+                    .clicked()
+                {
+                    self.spawn_child(10);
                 }
             });
-
-            ui.separator();
-            if ui
-                .add_enabled(
-                    self.child.is_none(),
-                    egui::Button::new("\u{1f4ca} Bench 10 s (medir latencia)"),
-                )
-                .clicked()
-            {
-                self.spawn_child(10);
-            }
         }
 
         // ---- Help ----
-        egui::CollapsingHeader::new("❓ Ayuda: cómo conectar paso a paso")
+        card(ui, |ui| {
+            egui::CollapsingHeader::new("❓ Ayuda: cómo conectar paso a paso")
             .default_open(false)
             .show(ui, |ui| {
                 ui.label("\u{1f4f1} Móvil o tablet por cable USB:");
@@ -836,6 +963,7 @@ impl GuiApp {
                 ui.separator();
                 ui.label("Controles en la ventana de espejo: clic = tocar, arrastrar = deslizar, rueda = scroll, clic derecho = atrás, clic central = inicio. En TV: flechas + Enter.");
             });
+        });
     }
 }
 
@@ -883,9 +1011,19 @@ impl eframe::App for GuiApp {
         }
 
         egui::TopBottomPanel::bottom("log_panel")
-            .default_height(170.0)
+            .default_height(90.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(13, 14, 18))
+                    .inner_margin(egui::Margin::same(12.0)),
+            )
             .show(ctx, |ui| {
-                ui.heading("Registro");
+                ui.label(
+                    egui::RichText::new("REGISTRO")
+                        .size(12.0)
+                        .strong()
+                        .color(MUTED),
+                );
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
                     .show(ui, |ui| {

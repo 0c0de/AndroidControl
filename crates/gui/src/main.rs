@@ -57,6 +57,9 @@ fn apply_theme(ctx: &egui::Context) {
     }
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     style.spacing.button_padding = egui::vec2(16.0, 10.0);
+    // Uniform minimum height for every interactive widget (buttons,
+    // combo boxes, text fields) so mixed rows align on one baseline.
+    style.spacing.interact_size = egui::vec2(48.0, 42.0);
     style.spacing.window_margin = egui::Margin::same(18.0);
     style
         .text_styles
@@ -623,15 +626,27 @@ impl GuiApp {
         card(ui, |ui| {
             step_heading(ui, "1", "Elige tu dispositivo");
             ui.horizontal(|ui| {
-                if ui.button("\u{1f504} Buscar dispositivos").clicked() {
+                ui.set_min_height(42.0);
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("\u{1f504} Buscar dispositivos").size(16.0),
+                        )
+                        .fill(BTN)
+                        .rounding(egui::Rounding::same(10.0))
+                        .min_size(egui::vec2(180.0, 42.0)),
+                    )
+                    .clicked()
+                {
                     self.refresh_devices();
                 }
                 let label = self
                     .selected
                     .clone()
                     .unwrap_or_else(|| "— ninguno todavía —".into());
-                egui::ComboBox::from_label("Dispositivo")
+                egui::ComboBox::from_id_salt("device")
                     .selected_text(label)
+                    .width(340.0)
                     .show_ui(ui, |ui| {
                         for d in &self.devices {
                             let text = format!(
@@ -661,13 +676,22 @@ impl GuiApp {
             );
             }
             ui.horizontal(|ui| {
+                ui.set_min_height(42.0);
                 ui.label("Conectar por Wi-Fi (IP):");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.ip_text)
                         .hint_text("192.168.1.50")
-                        .desired_width(150.0),
+                        .desired_width(170.0),
                 );
-                if ui.button("Conectar por IP").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("Conectar por IP").size(16.0))
+                            .fill(BTN)
+                            .rounding(egui::Rounding::same(10.0))
+                            .min_size(egui::vec2(150.0, 42.0)),
+                    )
+                    .clicked()
+                {
                     self.connect_by_ip();
                 }
             });
@@ -1011,7 +1035,8 @@ impl eframe::App for GuiApp {
         }
 
         egui::TopBottomPanel::bottom("log_panel")
-            .default_height(90.0)
+            .resizable(true)
+            .default_height(110.0)
             .frame(
                 egui::Frame::none()
                     .fill(egui::Color32::from_rgb(13, 14, 18))

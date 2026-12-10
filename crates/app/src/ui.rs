@@ -28,6 +28,9 @@ pub struct App {
     last_stats: Instant,
     hotkeys: ac_config::HotkeyConfig,
     last_frame_dims: (u32, u32),
+    sharpen: f32,
+    stats_in_title: bool,
+    last_title: Instant,
 }
 
 pub fn run(opts: &Opts) -> Result<(), String> {
@@ -74,6 +77,9 @@ pub fn run(opts: &Opts) -> Result<(), String> {
         last_stats: Instant::now(),
         hotkeys,
         last_frame_dims: (0, 0),
+        sharpen: opts.sharpen,
+        stats_in_title: opts.stats,
+        last_title: Instant::now(),
     };
     let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
     app.pipeline.shutdown();
@@ -300,7 +306,10 @@ impl ApplicationHandler for App {
         let size = window.inner_size();
         self.win_size = (size.width as f64, size.height as f64);
         match Gpu::new(window.clone()) {
-            Ok(g) => self.gpu = Some(g),
+            Ok(mut g) => {
+                g.set_sharpen(self.sharpen);
+                self.gpu = Some(g);
+            }
             Err(e) => {
                 eprintln!("ac: GPU init failed: {e}");
                 event_loop.exit();
@@ -349,11 +358,11 @@ impl ApplicationHandler for App {
                 if let Some(gpu) = &mut self.gpu {
                     match &frame {
                         Some(f) => {
-                            let _ = gpu.draw(Some(&f.rgba), f.width, f.height);
+                            let _ = gpu.draw(Some(f));
                             self.pipeline.note_present(f);
                         }
                         None => {
-                            let _ = gpu.draw(None, 0, 0);
+                            let _ = gpu.draw(None);
                         }
                     }
                 }
@@ -369,7 +378,9 @@ impl ApplicationHandler for App {
                     if state == ElementState::Pressed {
                         self.left_pressed = true;
                         self.touch(TouchAction::Down, self.cursor, 800);
-                        self.pipeline.send_control(ControlMsg::RequestKeyFrame);
+                        // NOTE: no forced keyframe on click — a keyframe at
+                        // high quality sizes spikes encode+transport latency
+                        // exactly when the user is interacting.
                     } else {
                         self.left_pressed = false;
                         self.touch(TouchAction::Up, self.cursor, 0);
@@ -436,6 +447,21 @@ impl ApplicationHandler for App {
         if let Some(w) = &self.window {
             if self.pipeline.slot.has() {
                 w.request_redraw();
+            }
+        }
+        if self.stats_in_title
+            && self.last_title.elapsed() >= Duration::from_millis(500)
+            && self.pipeline.frames_presented.load(Ordering::Relaxed) > 0
+        {
+            self.last_title = Instant::now();
+            let st = self.pipeline.stats_snapshot();
+            if let Some(w) = &self.window {
+                w.set_title(&format!(
+                    "ac — captura→pantalla p50 {:.0}ms · toque→imagen p50 {:.0}ms · {}",
+                    st.end_to_end_ms.p50(),
+                    st.input_lag_ms.p50(),
+                    self.pipeline.backend_name.lock().unwrap()
+                ));
             }
         }
         if self.last_stats.elapsed() >= Duration::from_secs(15)

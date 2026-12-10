@@ -71,8 +71,10 @@ pub fn deploy_and_launch(
     };
     let cmd = format!(
         "CLASSPATH=/data/local/tmp/ac-server.dex app_process /system/bin com.acserver.Main \
-         --max-size={} --fps={} --bitrate={} --video-codec={}",
-        opts.max_size, opts.fps, opts.bitrate, codec
+         --max-size={} --fps={} --bitrate={} --video-codec={} \
+         --keyframe-interval={} \
+         --enc-variant={}",
+        opts.max_size, opts.fps, opts.bitrate, codec, opts.keyframe_interval, opts.enc_variant
     );
     let child = Command::new(&adb.exe)
         .args(["-s", serial, "shell", &cmd])

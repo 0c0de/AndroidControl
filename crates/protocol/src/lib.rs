@@ -6,7 +6,7 @@
 
 use std::io::{self, Read, Write};
 
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 pub const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
 
 pub const KIND_VIDEO_CONFIG: u8 = 0x01;
@@ -66,9 +66,15 @@ pub struct VideoConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoFrame {
-    /// Server monotonic timestamp (System.nanoTime), ns.
-    pub pts_ns: i64,
+    /// Real capture time (device monotonic clock, ns): the timestamp of the
+    /// surface buffer handed to the encoder, i.e. when the frame was drawn.
+    pub capture_ns: i64,
+    /// When the encoder finished emitting this frame (device clock, ns).
+    /// `capture_ns` -> `encoded_ns` is the device-side encode latency.
+    pub encoded_ns: i64,
     pub keyframe: bool,
+    /// Codec configuration (SPS/PPS...), not a picture: produces no frame.
+    pub config: bool,
     pub data: Vec<u8>,
 }
 
@@ -315,24 +321,32 @@ pub fn decode_video_config(payload: &[u8]) -> Result<VideoConfig, ProtocolError>
 }
 
 pub fn encode_video_frame(f: &VideoFrame) -> Vec<u8> {
-    let mut p = Vec::with_capacity(9 + f.data.len());
-    put_i64(&mut p, f.pts_ns);
-    p.push(if f.keyframe { 1 } else { 0 });
+    let mut p = Vec::with_capacity(17 + f.data.len());
+    put_i64(&mut p, f.capture_ns);
+    put_i64(&mut p, f.encoded_ns);
+    p.push((f.keyframe as u8) | ((f.config as u8) << 1));
     p.extend_from_slice(&f.data);
     p
 }
 
 pub fn decode_video_frame(payload: &[u8]) -> Result<VideoFrame, ProtocolError> {
-    if payload.len() < 9 {
+    if payload.len() < 17 {
         return Err(ProtocolError::Truncated);
     }
     let mut r = Reader { b: payload, pos: 0 };
-    let pts_ns = r.i64()?;
+    let capture_ns = r.i64()?;
+    let encoded_ns = r.i64()?;
     let flags = r.u8()?;
+    if flags & 0b1111_1100 != 0 {
+        // Unknown flag bits: refuse rather than misinterpret a newer frame.
+        return Err(ProtocolError::Truncated);
+    }
     Ok(VideoFrame {
-        pts_ns,
+        capture_ns,
+        encoded_ns,
         keyframe: flags & 1 != 0,
-        data: payload[9..].to_vec(),
+        config: flags & 2 != 0,
+        data: payload[17..].to_vec(),
     })
 }
 
@@ -583,8 +597,10 @@ mod tests {
     #[test]
     fn frame_roundtrip() {
         let f = VideoFrame {
-            pts_ns: -42,
+            capture_ns: -42,
+            encoded_ns: 998_877,
             keyframe: true,
+            config: false,
             data: vec![0, 0, 0, 1, 0x67],
         };
         assert_eq!(decode_video_frame(&encode_video_frame(&f)).unwrap(), f);
@@ -646,7 +662,7 @@ mod tests {
     #[test]
     fn truncated_and_malformed_rejected() {
         assert!(matches!(
-            decode_video_config(&[1, 1, 0]),
+            decode_video_config(&[PROTOCOL_VERSION, 1, 0]),
             Err(ProtocolError::Truncated)
         ));
         assert!(matches!(
@@ -661,7 +677,19 @@ mod tests {
             decode_control(0x7f, &[]),
             Err(ProtocolError::UnknownKind(0x7f))
         ));
-        assert!(decode_video_frame(&[0u8; 8]).is_err());
+        assert!(decode_video_frame(&[0u8; 16]).is_err());
+        // v1 frames (8-byte header) and unknown flag bits are rejected
+        assert!(decode_video_frame(&[0u8; 9]).is_err());
+        assert!(decode_video_frame(&[0u8; 16]).is_err());
+        let mut bad_flags = encode_video_frame(&VideoFrame {
+            capture_ns: 1,
+            encoded_ns: 2,
+            keyframe: false,
+            config: true,
+            data: vec![],
+        });
+        bad_flags[16] = 0x80;
+        assert!(decode_video_frame(&bad_flags).is_err());
         // invalid utf8 in text
         assert!(matches!(
             decode_control(KIND_TEXT, &[0xff, 0xfe]),

@@ -3,6 +3,12 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct Opts {
     pub serial: Option<String>,
+    pub decoder_ffmpeg: bool,
+    pub inject_swipes: bool,
+    pub stats: bool,
+    pub sharpen: f32,
+    pub keyframe_interval: u16,
+    pub enc_variant: u16,
     pub max_size: u16,
     pub fps: u16,
     pub bitrate: u32,
@@ -25,6 +31,12 @@ impl Default for Opts {
     fn default() -> Self {
         Self {
             serial: None,
+            decoder_ffmpeg: false,
+            inject_swipes: false,
+            stats: false,
+            sharpen: 0.35,
+            keyframe_interval: 10,
+            enc_variant: 2,
             max_size: 1920,
             fps: 60,
             bitrate: 8_000_000,
@@ -56,6 +68,11 @@ pub fn usage() -> &'static str {
      --port N             local forwarded TCP port (default 27183)\n\
      --record FILE        record Annex-B stream to FILE while mirroring\n\
      --no-hw-decode       force software decoding\n\
+     --ffmpeg-decoder     use the ffmpeg subprocess decoder instead of the in-process one\n\
+     --inject-swipes/--stats\n\
+         bench: injects swipes (default off); --stats shows latency in the window title\n\
+     --sharpen N          GPU sharpening amount 0.0..1.0 (default 0.35)\n\
+     --keyframe-interval N encoder keyframe interval in seconds (default 10)\n\
      --no-reconnect       exit on disconnect instead of reconnecting\n\
      --wifi               switch device to TCP/IP (adb tcpip) and connect by IP\n\
      --host IP[:PORT]     connect directly to a device already on TCP/IP\n\
@@ -141,6 +158,25 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             }
             "--server-dex" => o.server_dex = Some(PathBuf::from(take(&mut i)?)),
             "--no-hw-decode" => o.no_hw_decode = true,
+            "--ffmpeg-decoder" => o.decoder_ffmpeg = true,
+            "--inject-swipes" => o.inject_swipes = true,
+            "--stats" => o.stats = true,
+            "--sharpen" => {
+                o.sharpen = take(&mut i)?
+                    .parse::<f32>()
+                    .map_err(|_| "bad --sharpen (0.0..1.0)".to_string())?
+                    .clamp(0.0, 1.0)
+            }
+            "--keyframe-interval" => {
+                o.keyframe_interval = take(&mut i)?
+                    .parse()
+                    .map_err(|_| "bad --keyframe-interval".to_string())?
+            }
+            "--enc-variant" => {
+                o.enc_variant = take(&mut i)?
+                    .parse()
+                    .map_err(|_| "bad --enc-variant".to_string())?
+            }
             "--no-reconnect" => o.reconnect = false,
             "--wifi" => o.wifi = true,
             "--host" => o.host = Some(take(&mut i)?),

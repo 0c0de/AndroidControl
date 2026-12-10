@@ -38,10 +38,20 @@
   - Sin flag `VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR` (16) el display virtual
     nace en blanco y el encoder no recibe frames.
   - `SurfaceControl.createDisplay` ya no existe en API 35.
-- Hallazgos ffmpeg (este build, verificados):
-  - `d3d11va` + filtros de descarga no convierten; `dxva2` + `format=rgba`
+- Hallazgos ffmpeg (este build, verificados):  - `d3d11va` + filtros de descarga no convierten; `dxva2` + `format=rgba`
     sí (por eso es el primer candidato en Windows, con sonda de frames reales).
   - `-fflags nobuffer` y `-aviobuffersize` en la entrada hacen que dxva2
     emita cero frames; no se usan. El retardo restante recv→decodificado
     (~100–150 ms a ~25 fps de emulador) es del parser por pipe: la mejora
     estructural es libavcodec por paquetes (como scrcpy), trabajo futuro.
+- **Decodificador en proceso (Media Foundation)** en Windows, paquete a
+  paquete y frames NV12: recv→decodificado pasa de ~62 ms (ffmpeg pipe)
+  a ~1,5–6 ms medidos en hardware real. El decoder HW de MF es asíncrono
+  (bucle de eventos IMFAsyncCallback) y no está implementado: se usa el
+  de software de Microsoft; H.265 cae a ffmpeg. `--ffmpeg-decoder` fuerza
+  la ruta subprocess.
+- **Encoder en modo CQ** (`--enc-variant=2`, predeterminado): en el
+  Qualcomm probado el modo por defecto/CBR retenía ~70 ms p50 de
+  codificación y CQ ~10–20 ms, con bitrate real similar (~3 Mbps a
+  calidad 85 y 1080p). El encoder declara `lowLatencyFeature=false`;
+  baseline+VBR fue peor (~100 ms).

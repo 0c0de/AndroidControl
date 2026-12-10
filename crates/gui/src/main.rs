@@ -91,6 +91,10 @@ struct GuiApp {
     original_size: bool,
     port: u16,
     hw_decode: bool,
+    decoder_ffmpeg: bool,
+    sharpen: f32,
+    stats_title: bool,
+    inject_swipes: bool,
     reconnect: bool,
     wifi: bool,
     demo: bool,
@@ -134,6 +138,10 @@ impl GuiApp {
             original_size: false,
             port: 27183,
             hw_decode: true,
+            decoder_ffmpeg: false,
+            sharpen: 0.35,
+            stats_title: false,
+            inject_swipes: false,
             reconnect: true,
             wifi: false,
             demo: false,
@@ -193,6 +201,16 @@ impl GuiApp {
         if !self.hw_decode {
             a.push("--no-hw-decode".into());
         }
+        if self.decoder_ffmpeg {
+            a.push("--ffmpeg-decoder".into());
+        }
+        if self.inject_swipes {
+            a.push("--inject-swipes".into());
+        }
+        if self.stats_title {
+            a.push("--stats".into());
+        }
+        a.push(format!("--sharpen={}", self.sharpen));
         if !self.reconnect {
             a.push("--no-reconnect".into());
         }
@@ -302,10 +320,14 @@ impl GuiApp {
                 self.hw_decode = true;
             }
             "quality" => {
-                self.codec_idx = 1;
+                // H.264 at 1920 long side: measured capture->present p50
+                // ~31 ms. Full-res H.265 falls back to the ffmpeg pipe
+                // (no in-process HEVC decoder) at several hundred ms.
+                self.codec_idx = 0;
                 self.fps = 60;
                 self.bitrate_mbps = 16;
-                self.original_size = true;
+                self.max_size = 1920;
+                self.original_size = false;
                 self.hw_decode = true;
             }
             "smooth120" => {
@@ -476,6 +498,14 @@ impl GuiApp {
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.hw_decode, "Decodificación HW");
+            ui.checkbox(
+                &mut self.decoder_ffmpeg,
+                "Decodificador ffmpeg (no Media Foundation)",
+            );
+            ui.checkbox(&mut self.stats_title, "Mostrar latencia en el título");
+            ui.checkbox(&mut self.inject_swipes, "Bench: inyectar swipes");
+            ui.label("Nitidez GPU:");
+            ui.add(egui::Slider::new(&mut self.sharpen, 0.0..=1.0).text("0=off"));
             ui.checkbox(&mut self.reconnect, "Reconexión automática");
             ui.checkbox(&mut self.wifi, "Wi-Fi (adb tcpip)");
             ui.checkbox(&mut self.demo, "Modo demo (sin dispositivo)");

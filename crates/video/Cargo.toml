@@ -5,3 +5,12 @@ edition = "2021"
 
 [dependencies]
 ac-protocol = { path = "../protocol" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Media_MediaFoundation",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_System_Com",
+] }

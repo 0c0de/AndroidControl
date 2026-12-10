@@ -25,11 +25,11 @@ pub fn run(opts: &Opts) -> ExitCode {
             }
         }
     }
-    // Keep the screen changing so the encoder emits frames: swipe through
-    // our own control channel every 800 ms (also exercises input injection).
-    // Encoders that honour repeat-previous-frame-after don't need this, but
-    // the emulator's software encoder ignores that hint on static screens.
-    if !opts.demo {
+    // Optional: keep the screen changing by swiping through our own control
+    // channel every 800 ms. OFF by default — measurements are passive
+    // (observe real frames only) so the bench never fights the user's
+    // hands on a shared phone. Pass --inject-swipes to enable.
+    if !opts.demo && opts.inject_swipes {
         let p = pipeline.clone();
         std::thread::spawn(move || {
             let mut down = true;
@@ -72,6 +72,7 @@ pub fn run(opts: &Opts) -> ExitCode {
     let dropped = pipeline.slot.dropped_decoded.load(Ordering::Relaxed);
     eprintln!("=== ac bench ({secs:.1}s, demo={}) ===", opts.demo);
     println!("hw_decode={}", pipeline.hw_used.load(Ordering::Relaxed));
+    println!("decoder={}", pipeline.backend_name.lock().unwrap());
     println!("frames_received={received}");
     println!("frames_presented={presented}");
     println!("frames_dropped_decoded={dropped}");

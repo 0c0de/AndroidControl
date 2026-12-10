@@ -60,6 +60,24 @@ Rust 1.100, JDK 23, SDK Android 35, ffmpeg con dxva2/d3d11va, emulador
       (Con la pantalla apagada la conexión puede fallar al instante: despertar
       el móvil antes de conectar.)
 
+## Cuarta sesión — rendimiento (input lag)
+- [x] Protocolo v2: timestamps reales de captura y fin de codificación;
+      flag de paquete de configuración (no descuadra las marcas).
+- [x] Decodificador en proceso (Media Foundation) con entrega directa
+      paquete a paquete, frames NV12, conversión de color y nitidez en
+      GPU. ffmpeg queda como respaldo (`--ffmpeg-decoder`). El HW de MF
+      es asíncrono: no implementado (cae a software de Microsoft, que ya
+      decodifica en ~1,5–6 ms). H.265 sin decoder MF: cae a ffmpeg.
+- [x] Encoder: keyframes cada 10 s (ya no en cada clic), modo CQ
+      (`--enc-variant`, 2 por defecto) tras medir: encode p50 70→10–20 ms
+      en el Qualcomm del CPH2609.
+- [x] Bench pasivo por defecto (`--inject-swipes` opcional), medida de
+      toque→imagen por cambio de firma de luma, latencia en el título
+      (`--stats`), nitidez GPU (`--sharpen`).
+- [x] Verificado en dispositivo real por Wi-Fi: captura→pantalla p50
+      19 ms (1080p) / 31 ms (1920p); recepción→decodificado 1,4–6,5 ms.
+      Detalle y método en BENCHMARKS.md.
+
 ## En curso / siguiente
 - Comparativa contra scrcpy en dispositivo físico (mismo bench).
 - Reducir recv→decodificado alimentando libavcodec por paquetes (sin parser

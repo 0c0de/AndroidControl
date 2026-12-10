@@ -56,7 +56,7 @@ public final class Main {
     static final int KIND_PONG = 0x20;
     static final int KIND_CLIPBOARD = 0x21;
     static final int KIND_DEVICE_INFO = 0x22;
-    static final int PROTOCOL_VERSION = 1;
+    static final int PROTOCOL_VERSION = 2;
     static final int MAX_PAYLOAD = 16 * 1024 * 1024;
 
     static final String VIDEO_SOCKET = "acvideo";
@@ -66,6 +66,9 @@ public final class Main {
     static volatile int optFps = 60;
     static volatile int optBitrate = 8_000_000;
     static volatile String optCodec = "h264";
+    static volatile int optKeyframeIntervalSec = 10;
+    static volatile int optEncVariant = 0;
+    static boolean lowLatLogged;
 
     static volatile MediaCodec encoder;
     static volatile VirtualDisplay virtualDisplay;
@@ -75,6 +78,8 @@ public final class Main {
     static volatile OutputStream controlOut;
     static volatile String lastClipboardSent;
     static long dequeueEmpty;
+    static long captureLogged;
+    static long encodeLogged;
     static long framesOut;
     static volatile boolean clipboardPollDead;
 
@@ -96,6 +101,10 @@ public final class Main {
             else if (args[i].startsWith("--fps=")) optFps = Integer.parseInt(argValue(args[i]));
             else if (args[i].startsWith("--bitrate=")) optBitrate = Integer.parseInt(argValue(args[i]));
             else if (args[i].startsWith("--video-codec=")) optCodec = argValue(args[i]);
+            else if (args[i].startsWith("--keyframe-interval="))
+                optKeyframeIntervalSec = Integer.parseInt(argValue(args[i]));
+            else if (args[i].startsWith("--enc-variant="))
+                optEncVariant = Integer.parseInt(argValue(args[i]));
         }
         System.err.println("ac-server: starting (api=" + Build.VERSION.SDK_INT
                 + ", maxSize=" + optMaxSize + ", fps=" + optFps + ", bitrate=" + optBitrate
@@ -295,16 +304,10 @@ public final class Main {
                 break;
             }
             if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue;
-            if (idx < 0) {
-                if (++dequeueEmpty % 600 == 0) {
-                    System.err.println("ac-server: encoder produced no output yet (empty dequeues="
-                            + dequeueEmpty + ")");
-                }
-                continue;
-            }
-            if (++framesOut <= 3 || framesOut % 120 == 0) {
-                System.err.println("ac-server: encoded buffer #" + framesOut
-                        + " size=" + info.size + " flags=" + info.flags);
+            if (idx < 0) continue;
+            if (++framesOut == 1) {
+                System.err.println("ac-server: first encoded buffer size=" + info.size
+                        + " flags=" + info.flags);
             }
             try {
                 ByteBuffer buf = enc.getOutputBuffer(idx);
@@ -314,13 +317,21 @@ public final class Main {
                 if (isConfig) {
                     if (info.size <= header.length) {
                         buf.position(info.offset); buf.get(header, 0, info.size);
-                        writeFrame(out, KIND_VIDEO_FRAME, framePayload(System.nanoTime(), false,
+                        long nowNs = System.nanoTime();
+                        writeFrame(out, KIND_VIDEO_FRAME, framePayload(nowNs, nowNs, false, true,
                                 header, info.size));
                     }
                 } else {
                     byte[] data = new byte[info.size];
                     buf.position(info.offset); buf.get(data);
-                    writeFrame(out, KIND_VIDEO_FRAME, framePayload(System.nanoTime(), isKey, data, data.length));
+                    long captureNs = captureTimeNs(info);
+                    long nowNs = System.nanoTime();
+                    if (++encodeLogged <= 8) {
+                        System.err.println("ac-server: encode latency sample #" + encodeLogged
+                                + "=" + (nowNs - captureNs) / 1_000_000.0 + "ms");
+                    }
+                    writeFrame(out, KIND_VIDEO_FRAME, framePayload(captureNs, nowNs, isKey, false,
+                            data, data.length));
                 }
                 enc.releaseOutputBuffer(idx, false);
             } catch (IOException e) {
@@ -335,12 +346,38 @@ public final class Main {
         try { enc.release(); } catch (Throwable ignored) {}
     }
 
-    private static byte[] framePayload(long ptsNs, boolean key, byte[] data, int len) {
-        byte[] p = new byte[9 + len];
-        for (int i = 0; i < 8; i++) p[i] = (byte) (ptsNs >>> (56 - 8 * i));
-        p[8] = (byte) (key ? 1 : 0);
-        System.arraycopy(data, 0, p, 9, len);
+    private static byte[] framePayload(long captureNs, long encodedNs, boolean key,
+                                       boolean config, byte[] data, int len) {
+        byte[] p = new byte[17 + len];
+        for (int i = 0; i < 8; i++) p[i] = (byte) (captureNs >>> (56 - 8 * i));
+        for (int i = 0; i < 8; i++) p[8 + i] = (byte) (encodedNs >>> (56 - 8 * i));
+        p[16] = (byte) ((key ? 1 : 0) | (config ? 2 : 0));
+        System.arraycopy(data, 0, p, 17, len);
         return p;
+    }
+
+    /**
+     * Real capture time of an encoder output buffer, in ns on the device
+     * monotonic clock (same base as System.nanoTime()). MediaCodec reports
+     * presentationTimeUs in microseconds for ByteBuffer input, but for
+     * Surface input the buffer timestamp is passed through in nanoseconds
+     * on every build tested; pick the interpretation closest to "now".
+     */
+    private static long captureTimeNs(MediaCodec.BufferInfo info) {
+        long now = System.nanoTime();
+        long t = info.presentationTimeUs;
+        long asMicro = t * 1000L;
+        long microErr = Math.abs(asMicro - now);
+        long nanoErr = Math.abs(t - now);
+        long ns = microErr <= nanoErr ? asMicro : t;
+        if (++captureLogged <= 4) {
+            System.err.println("ac-server: capture timestamp check #" + captureLogged
+                    + " presentationTimeUs=" + t + " interpretedAsNs=" + ns
+                    + " nanoTimeNow=" + now
+                    + " ageMs=" + (now - ns) / 1_000_000.0
+                    + " (microErr=" + microErr + " nanoErr=" + nanoErr + ")");
+        }
+        return ns;
     }
 
     static int[] computeEncodeSize(int w, int h, int maxSize) {
@@ -368,18 +405,50 @@ public final class Main {
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, optBitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, optFps);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         // Emit a repeated frame at least every 100 ms even for a static
         // screen, so clients see liveness/first frame without input.
         try { format.setInteger("repeat-previous-frame-after", 100_000); } catch (Throwable ignored) {}
         // Low-latency: 1 means "low latency" on API>=26 (no B-frame reordering delay).
         try { format.setInteger("low-latency", 1); } catch (Throwable ignored) {}
+        // Realtime priority (0 = realtime) and an explicit latency target of 0
+        // frames: hints that make the encoder avoid buffering frames.
+        try { format.setInteger(MediaFormat.KEY_PRIORITY, 0); } catch (Throwable ignored) {}
+        try { format.setInteger("latency", 0); } catch (Throwable ignored) {}
+        // Variant experiments for encode latency (measured via capture ts):
+        // 1 = Baseline profile + VBR, 2 = CQ (constant quality).
+        if (optEncVariant == 1) {
+            // AVCProfileBaseline (1) + BITRATE_MODE_VBR (1), literal values
+            // (some constants are absent from SDK stubs on certain APIs).
+            try { format.setInteger(MediaFormat.KEY_PROFILE, 1); } catch (Throwable ignored) {}
+            try { format.setInteger(MediaFormat.KEY_BITRATE_MODE, 1); } catch (Throwable ignored) {}
+        } else if (optEncVariant == 2) {
+            // BITRATE_MODE_CQ (0) + quality hint.
+            try { format.setInteger(MediaFormat.KEY_BITRATE_MODE, 0); } catch (Throwable ignored) {}
+            try { format.setInteger("quality", 85); } catch (Throwable ignored) {}
+        }
+        if (optKeyframeIntervalSec > 0) {
+            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, optKeyframeIntervalSec);
+        }
         // NOTE: profile/bitrate-mode keys are intentionally not forced: some
         // software encoders (emulator) stall with output on those combos.
         System.err.println("ac-server: encoder format " + format + " physical=" + physical.x + "x" + physical.y
                 + " displayId=" + display.getDisplayId() + " name=" + display.getName());
 
         MediaCodec enc = MediaCodec.createEncoderByType(mime);
+        // Is the low-latency feature actually supported by this encoder?
+        try {
+            MediaCodecInfo info = enc.getCodecInfo();
+            boolean lowLat = false;
+            MediaCodecInfo.CodecCapabilities caps = info.getCapabilitiesForType(mime);
+            lowLat = caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency);
+            if (!lowLatLogged) {
+                lowLatLogged = true;
+                System.err.println("ac-server: encoder " + info.getName()
+                        + " lowLatencyFeature=" + lowLat);
+            }
+        } catch (Throwable t) {
+            System.err.println("ac-server: could not query encoder features: " + t);
+        }
         enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         Surface surface = enc.createInputSurface();
         enc.start();

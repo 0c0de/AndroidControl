@@ -17,10 +17,40 @@ struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 }
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
+// Letterbox transform: xy = UV offset of the visible image, zw = UV size
+// of the visible image. Computed CPU-side (letterbox_transform) with the
+// exact same math as the input coordinate mapping, so what the user sees
+// (aspect-correct, centered, with bars) is what clicks map to.
+@group(0) @binding(2) var<uniform> transform: vec4f;
 @fragment fn fs_main(in: VsOut) -> @location(0) vec4f {
-    return textureSample(tex, samp, in.uv);
+    let t = (in.uv - transform.xy) / transform.zw;
+    if (t.x < 0.0 || t.x > 1.0 || t.y < 0.0 || t.y > 1.0) {
+        return vec4f(0.02, 0.02, 0.03, 1.0);
+    }
+    return textureSample(tex, samp, t);
 }
 "#;
+
+/// Letterbox transform for a frame of fw×fh presented on a surface of
+/// sw×sh: returns (uv_offset, uv_size) of the visible (aspect-correct,
+/// centered) image region. Mirrors the math in ac_input::window_to_device
+/// so clicks land where the image is actually drawn.
+pub fn letterbox_transform(fw: u32, fh: u32, sw: u32, sh: u32) -> ([f32; 2], [f32; 2]) {
+    if fw == 0 || fh == 0 || sw == 0 || sh == 0 {
+        return ([0.0, 0.0], [1.0, 1.0]);
+    }
+    let fa = fw as f32 / fh as f32;
+    let sa = sw as f32 / sh as f32;
+    if sa > fa {
+        // surface wider than frame: bars left/right
+        let shown_x = fa / sa;
+        ([(1.0 - shown_x) / 2.0, 0.0], [shown_x, 1.0])
+    } else {
+        // surface taller than frame: bars top/bottom
+        let shown_y = sa / fa;
+        ([0.0, (1.0 - shown_y) / 2.0], [1.0, shown_y])
+    }
+}
 
 pub struct Gpu {
     surface: wgpu::Surface<'static>,
@@ -30,6 +60,7 @@ pub struct Gpu {
     pipeline: wgpu::RenderPipeline,
     bind_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    transform_uniform: wgpu::Buffer,
     frame_tex: Option<(u32, u32, wgpu::Texture, wgpu::BindGroup)>,
 }
 
@@ -115,6 +146,16 @@ impl Gpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(16),
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -148,6 +189,12 @@ impl Gpu {
             cache: None,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
+        let transform_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ac-letterbox"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
             surface,
             device,
@@ -156,6 +203,7 @@ impl Gpu {
             pipeline,
             bind_layout,
             sampler,
+            transform_uniform,
             frame_tex: None,
         })
     }
@@ -204,6 +252,18 @@ impl Gpu {
             }
             Err(e) => return Err(format!("surface: {e:?}")),
         };
+        // Letterbox transform for this surface/frame combination (updated
+        // every draw so window resizes and frame switches stay correct).
+        let (tfw, tfh) = match &self.frame_tex {
+            Some((tw, th, _, _)) => (*tw, *th),
+            None => (self.config.width, self.config.height),
+        };
+        let (off, shown) = letterbox_transform(tfw, tfh, self.config.width, self.config.height);
+        let mut ubytes = [0u8; 16];
+        for (i, v) in [off[0], off[1], shown[0], shown[1]].iter().enumerate() {
+            ubytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes());
+        }
+        self.queue.write_buffer(&self.transform_uniform, 0, &ubytes);
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -278,8 +338,71 @@ impl Gpu {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.transform_uniform.as_entire_binding(),
+                },
             ],
         });
         self.frame_tex = Some((fw, fh, tex, bind));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::letterbox_transform;
+
+    #[test]
+    fn exact_aspect_fills_surface() {
+        let (off, shown) = letterbox_transform(490, 1080, 490, 1080);
+        assert_eq!(off, [0.0, 0.0]);
+        assert_eq!(shown, [1.0, 1.0]);
+    }
+
+    #[test]
+    fn portrait_frame_on_wider_surface_pillarboxes() {
+        // Phone frame 490x1080 in a 400x800 window (aspect 0.5 > 0.454):
+        // bars left/right, visible width fraction = fa/sa = 0.907.
+        let (off, shown) = letterbox_transform(490, 1080, 400, 800);
+        assert!((shown[0] - 0.9074).abs() < 0.001, "shown={shown:?}");
+        assert!((off[0] - 0.0463).abs() < 0.001);
+        assert_eq!((off[1], shown[1]), (0.0, 1.0));
+    }
+
+    #[test]
+    fn landscape_frame_on_portrait_surface_letterboxes() {
+        let (off, shown) = letterbox_transform(1280, 720, 400, 800);
+        // shown_y = sa/fa = 0.5/1.778 = 0.28125
+        assert!((shown[1] - 0.28125).abs() < 0.001);
+        assert!((off[1] - 0.359375).abs() < 0.001);
+        assert_eq!((off[0], shown[0]), (0.0, 1.0));
+    }
+
+    #[test]
+    fn matches_input_mapping_geometry() {
+        // The visible-image rectangle must agree with ac_input's letterbox
+        // (scale = min(sw/fw, sh/fh), centered) — otherwise clicks land
+        // away from what is drawn (the bug this fixes).
+        for (fw, fh, sw, sh) in [
+            (490u32, 1080u32, 400u32, 800u32),
+            (1080, 490, 800, 400),
+            (1920, 1080, 1600, 900),
+            (720, 1280, 500, 1000),
+        ] {
+            let (off, shown) = letterbox_transform(fw, fh, sw, sh);
+            let scale = (sw as f64 / fw as f64).min(sh as f64 / fh as f64);
+            let exp_shown = [fw as f64 * scale / sw as f64, fh as f64 * scale / sh as f64];
+            let exp_off = [(1.0 - exp_shown[0]) / 2.0, (1.0 - exp_shown[1]) / 2.0];
+            assert!(
+                (off[0] as f64 - exp_off[0]).abs() < 1e-6,
+                "off x {fw}x{fh}@{sw}x{sh}"
+            );
+            assert!(
+                (off[1] as f64 - exp_off[1]).abs() < 1e-6,
+                "off y {fw}x{fh}@{sw}x{sh}"
+            );
+            assert!((shown[0] as f64 - exp_shown[0]).abs() < 1e-6);
+            assert!((shown[1] as f64 - exp_shown[1]).abs() < 1e-6);
+        }
     }
 }

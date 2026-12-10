@@ -27,6 +27,7 @@ pub struct App {
     fullscreen: bool,
     last_stats: Instant,
     hotkeys: ac_config::HotkeyConfig,
+    last_frame_dims: (u32, u32),
 }
 
 pub fn run(opts: &Opts) -> Result<(), String> {
@@ -72,6 +73,7 @@ pub fn run(opts: &Opts) -> Result<(), String> {
         fullscreen: false,
         last_stats: Instant::now(),
         hotkeys,
+        last_frame_dims: (0, 0),
     };
     let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
     app.pipeline.shutdown();
@@ -319,6 +321,31 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let frame = self.pipeline.slot.take();
+                // On a new frame aspect (connect / rotation), resize the
+                // window to match it (within reason) so bars are minimal;
+                // the shader letterbox handles any remaining mismatch.
+                if let Some(f) = &frame {
+                    if (f.width, f.height) != self.last_frame_dims && f.width > 0 && f.height > 0 {
+                        self.last_frame_dims = (f.width, f.height);
+                        if let Some(w) = &self.window {
+                            let cur = w.inner_size();
+                            let fa = f.width as f64 / f.height as f64;
+                            let (nw, nh) = if f.height >= f.width {
+                                (cur.height as f64 * fa, cur.height as f64)
+                            } else {
+                                (cur.width as f64, cur.width as f64 / fa)
+                            };
+                            if (nw as i64 - cur.width as i64).abs() > 4
+                                || (nh as i64 - cur.height as i64).abs() > 4
+                            {
+                                let _ = w.request_inner_size(winit::dpi::PhysicalSize::new(
+                                    nw.round().max(1.0) as u32,
+                                    nh.round().max(1.0) as u32,
+                                ));
+                            }
+                        }
+                    }
+                }
                 if let Some(gpu) = &mut self.gpu {
                     match &frame {
                         Some(f) => {

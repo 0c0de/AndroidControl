@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, ModifiersState};
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
 
 pub struct App {
@@ -26,6 +26,7 @@ pub struct App {
     serial: Option<String>,
     fullscreen: bool,
     last_stats: Instant,
+    hotkeys: crate::config::HotkeyConfig,
 }
 
 pub fn run(opts: &Opts) -> Result<(), String> {
@@ -52,6 +53,10 @@ pub fn run(opts: &Opts) -> Result<(), String> {
         }
     }
 
+    let hotkeys = crate::config::HotkeyConfig::load(&crate::config::config_path());
+    for w in &hotkeys.warnings {
+        eprintln!("ac: hotkeys: {w}");
+    }
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
@@ -66,6 +71,7 @@ pub fn run(opts: &Opts) -> Result<(), String> {
         serial,
         fullscreen: false,
         last_stats: Instant::now(),
+        hotkeys,
     };
     let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
     app.pipeline.shutdown();
@@ -105,39 +111,75 @@ impl App {
         let alt = self.modifiers.contains(ModifiersState::ALT);
         let pressed = event.state == ElementState::Pressed;
 
-        // Character keys & shortcuts
-        if let Key::Character(s) = &event.logical_key {
-            let c = s.chars().next().unwrap_or('\0');
-            if ctrl && c.eq_ignore_ascii_case(&'v') && pressed {
-                if let Ok(mut cb) = arboard::Clipboard::new() {
-                    if let Ok(text) = cb.get_text() {
-                        if !text.is_empty() {
-                            self.pipeline.send_control(ControlMsg::ClipboardSet(text));
+        // Configurable hotkeys (ac-hotkeys.conf, editable from the --gui panel)
+        let mask = crate::config::mods_mask(
+            self.modifiers.contains(ModifiersState::SHIFT),
+            self.modifiers.contains(ModifiersState::CONTROL),
+            self.modifiers.contains(ModifiersState::ALT),
+            self.modifiers.contains(ModifiersState::SUPER),
+        );
+        let key_name = match &event.logical_key {
+            Key::Character(s) => s
+                .chars()
+                .next()
+                .map(|c| c.to_lowercase().to_string())
+                .unwrap_or_default(),
+            Key::Named(n) => format!("{n:?}").to_lowercase(),
+            _ => String::new(),
+        };
+        if pressed && !key_name.is_empty() {
+            if let Some(action) = self.hotkeys.action_for(mask, &key_name) {
+                match action.as_str() {
+                    "home" => self
+                        .pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::HOME)),
+                    "back" => self
+                        .pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::BACK)),
+                    "recents" => self
+                        .pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::APP_SWITCH)),
+                    "notifications" => self
+                        .pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::NOTIFICATION)),
+                    "power" => self
+                        .pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::POWER)),
+                    "volume_up" => self
+                        .pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::VOLUME_UP)),
+                    "volume_down" => self
+                        .pipeline
+                        .send_control(ControlMsg::AndroidKey(android_key::VOLUME_DOWN)),
+                    "paste" => {
+                        if let Ok(mut cb) = arboard::Clipboard::new() {
+                            if let Ok(text) = cb.get_text() {
+                                if !text.is_empty() {
+                                    self.pipeline.send_control(ControlMsg::ClipboardSet(text));
+                                }
+                            }
                         }
                     }
+                    "fullscreen" => {
+                        if let Some(w) = &self.window {
+                            self.fullscreen = !self.fullscreen;
+                            w.set_fullscreen(if self.fullscreen {
+                                Some(Fullscreen::Borderless(None))
+                            } else {
+                                None
+                            });
+                        }
+                    }
+                    "quit" => target.exit(),
+                    _ => {}
                 }
                 return;
             }
-            if ctrl && c.eq_ignore_ascii_case(&'q') && pressed {
-                target.exit();
-                return;
-            }
-            if alt && pressed {
-                let kc = match c.to_ascii_lowercase() {
-                    'h' => Some(android_key::HOME),
-                    'b' => Some(android_key::BACK),
-                    's' => Some(android_key::APP_SWITCH),
-                    'n' => Some(android_key::NOTIFICATION),
-                    'p' => Some(android_key::POWER),
-                    _ => None,
-                };
-                if let Some(k) = kc {
-                    self.pipeline.send_control(ControlMsg::AndroidKey(k));
-                    return;
-                }
-                if c == '↑' { /* handled via named below */ }
-            }
-            // Alt+ArrowUp/Down = volume (named keys, below)
+        }
+
+        // Character keys with modifiers (not bound above): forward as keys
+        if let Key::Character(s) = &event.logical_key {
+            let c = s.chars().next().unwrap_or('\0');
             if ctrl || alt || self.modifiers.contains(ModifiersState::SUPER) {
                 if let Some(code) = android_keycode_for_char(c) {
                     self.pipeline.send_control(ControlMsg::Key {
@@ -149,34 +191,9 @@ impl App {
                 }
             }
         }
+
         // Named special keys
         if let Key::Named(n) = &event.logical_key {
-            if alt && pressed {
-                match n {
-                    NamedKey::ArrowUp => {
-                        self.pipeline
-                            .send_control(ControlMsg::AndroidKey(android_key::VOLUME_UP));
-                        return;
-                    }
-                    NamedKey::ArrowDown => {
-                        self.pipeline
-                            .send_control(ControlMsg::AndroidKey(android_key::VOLUME_DOWN));
-                        return;
-                    }
-                    _ => {}
-                }
-            }
-            if matches!(n, NamedKey::F11) && pressed {
-                if let Some(w) = &self.window {
-                    self.fullscreen = !self.fullscreen;
-                    w.set_fullscreen(if self.fullscreen {
-                        Some(Fullscreen::Borderless(None))
-                    } else {
-                        None
-                    });
-                }
-                return;
-            }
             let name = format!("{n:?}").to_lowercase();
             // Plain text (incl. space) goes via Text below; only forward keys.
             if event.text.is_none() {

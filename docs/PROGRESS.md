@@ -34,6 +34,17 @@ Rust 1.100, JDK 23, SDK Android 35, ffmpeg con dxva2/d3d11va, emulador
 - [x] Calidad: `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`
       (13 tests) en verde.
 
+## Después — GUI (segunda sesión)
+- [x] Panel gráfico `ac --gui` (egui/eframe): listado de dispositivos con
+      actualización, presets de calidad/latencia, opciones de vídeo
+      (códec, fps, bitrate, tamaño, puerto, HW, reconexión, Wi-Fi, grabación),
+      conectar/desconectar, bench 10 s y log en vivo (lanza el espejo como hijo).
+- [x] Hotkeys configurables: nuevo `config.rs` + `ac-hotkeys.conf`; la GUI
+      captura teclas o edita el binding (`Mod+Tecla`) y el espejo los lee al
+      arrancar (antes estaban fijos en el código). 16 tests en verde.
+- [x] Verificado: GUI renderiza (captura de pantalla), espejo demo sigue a
+      59 fps tras el refactor, release 7,8 MB.
+
 ## En curso / siguiente
 - Comparativa contra scrcpy en dispositivo físico (mismo bench).
 - Reducir recv→decodificado alimentando libavcodec por paquetes (sin parser

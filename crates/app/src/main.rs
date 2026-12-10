@@ -3,7 +3,9 @@
 
 mod bench;
 mod cli;
+mod config;
 mod gpu;
+mod gui;
 mod pipeline;
 mod server;
 mod ui;
@@ -22,6 +24,15 @@ fn main() -> ExitCode {
     if opts.help {
         println!("{}", cli::usage());
         return ExitCode::SUCCESS;
+    }
+    if opts.gui {
+        return match gui::run(&opts) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("ac: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if opts.bench_seconds > 0 {
         return bench::run(&opts);

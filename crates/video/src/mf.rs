@@ -271,8 +271,10 @@ impl MfDecoder {
                 context = Some(ctx);
             }
 
-            // Negotiate an NV12 output type (without it the decoder buffers
-            // input forever and never emits a frame).
+            // Negotiate an NV12 output type. The decoder only accepts its
+            // enumerated types, whose frame size may be padded to
+            // macroblock multiples (e.g. 490x1080 -> 496x1088); remember
+            // the real size so readback can unpack the pitch correctly.
             let mut chosen = None;
             for idx in 0..32u32 {
                 match mft.GetOutputAvailableType(0, idx) {
@@ -475,8 +477,47 @@ impl MfDecoder {
             buffer
                 .Lock(&mut data, None, Some(&mut len))
                 .map_err(|e| format!("Lock: {e}"))?;
-            if len as usize >= out.len() {
+            if len as usize == out.len() {
+                // SAFETY: `len` bytes are readable at `data` until Unlock.
                 std::ptr::copy_nonoverlapping(data, out.as_mut_ptr(), out.len());
+            } else if len as usize > out.len() {
+                // Padded buffer (e.g. 496x1088 for a 490x1080 picture) with
+                // no 2D interface and an unreliable negotiated frame size:
+                // find the (pitch, padded_height) pair that exactly
+                // accounts for the buffer length (pitch multiple of 8
+                // preferred, as decoders align rows).
+                let mut found: Option<(usize, usize)> = None;
+                let mut fallback: Option<(usize, usize)> = None;
+                for ph in (h..=h + 64).step_by(2) {
+                    let num = len as usize * 2;
+                    if !num.is_multiple_of(3 * ph) {
+                        continue;
+                    }
+                    let pitch = num / (3 * ph);
+                    if pitch < w {
+                        continue;
+                    }
+                    if fallback.is_none() {
+                        fallback = Some((pitch, ph));
+                    }
+                    if pitch.is_multiple_of(8) {
+                        found = Some((pitch, ph));
+                        break;
+                    }
+                }
+                if let Some((pitch, ph)) = found.or(fallback) {
+                    copy_plane(&mut out[..w * h], data, pitch as isize, w, h);
+                    copy_plane(
+                        &mut out[w * h..],
+                        data.offset(pitch as isize * ph as isize),
+                        pitch as isize,
+                        w,
+                        h / 2,
+                    );
+                } else {
+                    let n = out.len().min(len as usize);
+                    std::ptr::copy_nonoverlapping(data, out.as_mut_ptr(), n);
+                }
             }
             let _ = buffer.Unlock();
         }

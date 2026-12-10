@@ -503,7 +503,21 @@ pub fn connect_demo(opts: &Opts, p: &Arc<Pipeline>) -> Result<(), String> {
         fps: opts.fps,
         bitrate: opts.bitrate,
     };
-    install_decoder_real(p, &cfg, opts)?;
+    // Install the decoder on a helper thread: on Windows its creation
+    // initialises COM (MTA) on the calling thread, and doing that on the
+    // main thread makes winit's OleInitialize (STA) fail when the mirror
+    // window is created right after.
+    let p_install = p.clone();
+    let opts_install = opts.clone();
+    let cfg_install = cfg.clone();
+    std::thread::scope(|scope| {
+        let handle =
+            scope.spawn(move || install_decoder_real(&p_install, &cfg_install, &opts_install));
+        match handle.join() {
+            Ok(r) => r,
+            Err(_) => Err("decoder install thread panicked".to_string()),
+        }
+    })?;
     let (rx, _src) = ac_video::SyntheticSource::spawn_reader(
         opts.demo_width,
         opts.demo_height,

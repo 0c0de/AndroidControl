@@ -184,12 +184,95 @@ pub fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("AC_HOTKEYS") {
         return PathBuf::from(p);
     }
+    beside_exe("ac-hotkeys.conf")
+}
+
+fn beside_exe(name: &str) -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            return dir.join("ac-hotkeys.conf");
+            return dir.join(name);
         }
     }
-    PathBuf::from("ac-hotkeys.conf")
+    PathBuf::from(name)
+}
+
+/// Live colour-grading settings, shared between ac-gui (sliders) and the
+/// mirror window (polls the file while running).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorSettings {
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub gamma: f32,
+    pub sharpen: f32,
+}
+
+impl Default for ColorSettings {
+    fn default() -> Self {
+        Self {
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            gamma: 1.0,
+            sharpen: 0.35,
+        }
+    }
+}
+
+impl ColorSettings {
+    pub fn clamped(&self) -> Self {
+        Self {
+            brightness: self.brightness.clamp(-0.5, 0.5),
+            contrast: self.contrast.clamp(0.5, 1.5),
+            saturation: self.saturation.clamp(0.0, 2.0),
+            gamma: self.gamma.clamp(0.4, 2.2),
+            sharpen: self.sharpen.clamp(0.0, 2.0),
+        }
+    }
+
+    pub fn load(path: &std::path::Path) -> Self {
+        let mut c = Self::default();
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return c;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let Ok(val) = v.trim().parse::<f32>() else {
+                continue;
+            };
+            match k.trim() {
+                "brightness" => c.brightness = val,
+                "contrast" => c.contrast = val,
+                "saturation" => c.saturation = val,
+                "gamma" => c.gamma = val,
+                "sharpen" => c.sharpen = val,
+                _ => {}
+            }
+        }
+        c.clamped()
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        let c = self.clamped();
+        let out = format!(
+            "# ac — color en tiempo real (editado desde ac-gui)\nbrightness={}\ncontrast={}\nsaturation={}\ngamma={}\nsharpen={}\n",
+            c.brightness, c.contrast, c.saturation, c.gamma, c.sharpen
+        );
+        std::fs::write(path, out).map_err(|e| format!("guardar {}: {e}", path.display()))
+    }
+}
+
+pub fn color_config_path() -> PathBuf {
+    if let Ok(p) = std::env::var("AC_COLOR") {
+        return PathBuf::from(p);
+    }
+    beside_exe("ac-color.conf")
 }
 
 #[cfg(test)]
@@ -216,6 +299,27 @@ mod tests {
         assert_eq!(cfg.action_for(MOD_ALT, "h").as_deref(), Some("home"));
         assert_eq!(cfg.action_for(MOD_CTRL, "v").as_deref(), Some("paste"));
         assert_eq!(cfg.action_for(0, "f11").as_deref(), Some("fullscreen"));
+    }
+
+    #[test]
+    fn color_roundtrip_and_clamp() {
+        let dir = std::env::temp_dir().join("ac-test-color.conf");
+        let c = ColorSettings {
+            brightness: 9.0,
+            contrast: 1.2,
+            saturation: 1.5,
+            gamma: 0.8,
+            sharpen: 0.5,
+        };
+        c.save(&dir).unwrap();
+        let loaded = ColorSettings::load(&dir);
+        assert_eq!(loaded.brightness, 0.5); // clamped
+        assert_eq!(loaded.contrast, 1.2);
+        assert_eq!(loaded.saturation, 1.5);
+        assert_eq!(loaded.gamma, 0.8);
+        let _ = std::fs::remove_file(&dir);
+        // Missing file -> defaults
+        assert_eq!(ColorSettings::load(&dir), ColorSettings::default());
     }
 
     #[test]

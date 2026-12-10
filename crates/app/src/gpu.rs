@@ -28,9 +28,21 @@ struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 @group(0) @binding(3) var<uniform> transform: vec4f;
 // x = frame width, y = frame height, z = sharpen amount (0 = off)
 @group(0) @binding(4) var<uniform> params: vec4f;
+// x = brightness (-0.5..0.5), y = contrast (0.5..1.5), z = saturation (0..2),
+// w = gamma exponent (0.4..2.2, 1 = identity)
+@group(0) @binding(5) var<uniform> color_params: vec4f;
 
 fn luma_at(uv: vec2f) -> f32 {
     return textureSampleLevel(tex_y, samp, uv, 0.0).r;
+}
+
+// sRGB-encoded -> linear. The swapchain surface is *UnormSrgb, so the GPU
+// applies linear->sRGB on write; without this step the picture gets
+// gamma-brightened a second time (grey blacks, washed-out colours).
+fn to_linear(c: vec3f) -> vec3f {
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3f(2.4));
+    return select(hi, lo, all(c <= vec3f(0.04045)));
 }
 
 @fragment fn fs_main(in: VsOut) -> @location(0) vec4f {
@@ -47,12 +59,19 @@ fn luma_at(uv: vec2f) -> f32 {
         y = y + (y - avg) * params.z;
     }
     let uv = textureSample(tex_uv, samp, t).rg - vec2f(0.5);
-    // BT.601 limited range -> RGB
+    // BT.601 limited range -> RGB (in gamma-encoded space)
     let yy = max(y - (16.0 / 255.0), 0.0) * 1.164;
     let r = yy + 1.596 * uv.y;
     let g = yy - 0.392 * uv.x - 0.813 * uv.y;
     let b = yy + 2.017 * uv.x;
-    return vec4f(clamp(vec3f(r, g, b), vec3f(0.0), vec3f(1.0)), 1.0);
+    var rgb = vec3f(r, g, b);
+    // Live colour grading (encoded domain): saturation, contrast, brightness, gamma
+    let luma = dot(rgb, vec3f(0.299, 0.587, 0.114));
+    rgb = mix(vec3f(luma), rgb, color_params.z);
+    rgb = (rgb - vec3f(0.5)) * color_params.y + vec3f(0.5);
+    rgb = rgb + vec3f(color_params.x);
+    rgb = pow(clamp(rgb, vec3f(0.0), vec3f(1.0)), vec3f(color_params.w));
+    return vec4f(to_linear(clamp(rgb, vec3f(0.0), vec3f(1.0))), 1.0);
 }
 "#;
 
@@ -113,7 +132,10 @@ pub struct Gpu {
     sampler: wgpu::Sampler,
     transform_uniform: wgpu::Buffer,
     params_uniform: wgpu::Buffer,
+    color_uniform: wgpu::Buffer,
     sharpen: f32,
+    /// [brightness, contrast, saturation, gamma]
+    color: [f32; 4],
     frame_tex: Option<(u32, u32, wgpu::Texture, wgpu::Texture, wgpu::BindGroup)>,
 }
 
@@ -124,6 +146,17 @@ impl Gpu {
 
     pub fn set_sharpen(&mut self, amount: f32) {
         self.sharpen = amount.clamp(0.0, 2.0);
+    }
+
+    /// Live colour grading: brightness [-0.5, 0.5], contrast [0.5, 1.5],
+    /// saturation [0, 2], gamma exponent [0.4, 2.2] (1 = identity).
+    pub fn set_color(&mut self, brightness: f32, contrast: f32, saturation: f32, gamma: f32) {
+        self.color = [
+            brightness.clamp(-0.5, 0.5),
+            contrast.clamp(0.5, 1.5),
+            saturation.clamp(0.0, 2.0),
+            gamma.clamp(0.4, 2.2),
+        ];
     }
 
     async fn new_async(window: Arc<Window>) -> Result<Self, String> {
@@ -225,6 +258,7 @@ impl Gpu {
                 },
                 uniform_entry(3),
                 uniform_entry(4),
+                uniform_entry(5),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -268,6 +302,7 @@ impl Gpu {
         };
         let transform_uniform = make_uniform("ac-letterbox");
         let params_uniform = make_uniform("ac-params");
+        let color_uniform = make_uniform("ac-color");
         Ok(Self {
             surface,
             device,
@@ -278,7 +313,9 @@ impl Gpu {
             sampler,
             transform_uniform,
             params_uniform,
+            color_uniform,
             sharpen: 0.35,
+            color: [0.0, 1.0, 1.0, 1.0],
             frame_tex: None,
         })
     }
@@ -365,6 +402,11 @@ impl Gpu {
             pbytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes());
         }
         self.queue.write_buffer(&self.params_uniform, 0, &pbytes);
+        let mut cbytes = [0u8; 16];
+        for (i, v) in self.color.iter().enumerate() {
+            cbytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes());
+        }
+        self.queue.write_buffer(&self.color_uniform, 0, &cbytes);
 
         let view = frame_out
             .texture
@@ -456,6 +498,10 @@ impl Gpu {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: self.params_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: self.color_uniform.as_entire_binding(),
                 },
             ],
         });

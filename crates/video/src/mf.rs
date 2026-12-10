@@ -578,7 +578,13 @@ impl MfDecoder {
             let _events = unsafe { ManuallyDrop::take(&mut out.pEvents) };
             match hr {
                 Ok(()) => {}
-                Err(e) if e.code() == NEED_MORE_OUTPUT => return Ok(()),
+                Err(e)
+                    if e.code() == NEED_MORE_OUTPUT
+                        || e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT
+                        || e.code() == MF_E_TRANSFORM_STREAM_CHANGE =>
+                {
+                    return Ok(())
+                }
                 Err(e) => return Err(format!("ProcessOutput failed: {e}")),
             }
             let Some(sample) = sample.or(supplied) else {

@@ -7,6 +7,11 @@ pub struct Opts {
     pub inject_swipes: bool,
     pub stats: bool,
     pub sharpen: f32,
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub gamma: f32,
+    pub color_file: Option<PathBuf>,
     pub keyframe_interval: u16,
     pub enc_variant: u16,
     pub max_size: u16,
@@ -35,6 +40,11 @@ impl Default for Opts {
             inject_swipes: false,
             stats: false,
             sharpen: 0.35,
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            gamma: 1.0,
+            color_file: None,
             keyframe_interval: 10,
             enc_variant: 2,
             max_size: 1920,
@@ -161,6 +171,27 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             "--ffmpeg-decoder" => o.decoder_ffmpeg = true,
             "--inject-swipes" => o.inject_swipes = true,
             "--stats" => o.stats = true,
+            "--color-file" => o.color_file = Some(PathBuf::from(take(&mut i)?)),
+            "--brightness" => {
+                o.brightness = take(&mut i)?
+                    .parse()
+                    .map_err(|_| "bad --brightness".to_string())?
+            }
+            "--contrast" => {
+                o.contrast = take(&mut i)?
+                    .parse()
+                    .map_err(|_| "bad --contrast".to_string())?
+            }
+            "--saturation" => {
+                o.saturation = take(&mut i)?
+                    .parse()
+                    .map_err(|_| "bad --saturation".to_string())?
+            }
+            "--gamma" => {
+                o.gamma = take(&mut i)?
+                    .parse()
+                    .map_err(|_| "bad --gamma".to_string())?
+            }
             "--sharpen" => {
                 o.sharpen = take(&mut i)?
                     .parse::<f32>()

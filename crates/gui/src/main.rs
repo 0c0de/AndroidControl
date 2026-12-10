@@ -93,6 +93,10 @@ struct GuiApp {
     hw_decode: bool,
     decoder_ffmpeg: bool,
     sharpen: f32,
+    brightness: f32,
+    contrast: f32,
+    saturation: f32,
+    gamma: f32,
     stats_title: bool,
     inject_swipes: bool,
     reconnect: bool,
@@ -140,6 +144,10 @@ impl GuiApp {
             hw_decode: true,
             decoder_ffmpeg: false,
             sharpen: 0.35,
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            gamma: 1.0,
             stats_title: false,
             inject_swipes: false,
             reconnect: true,
@@ -211,6 +219,14 @@ impl GuiApp {
             a.push("--stats".into());
         }
         a.push(format!("--sharpen={}", self.sharpen));
+        a.push(format!("--brightness={}", self.brightness));
+        a.push(format!("--contrast={}", self.contrast));
+        a.push(format!("--saturation={}", self.saturation));
+        a.push(format!("--gamma={}", self.gamma));
+        a.push(format!(
+            "--color-file={}",
+            ac_config::color_config_path().display()
+        ));
         if !self.reconnect {
             a.push("--no-reconnect".into());
         }
@@ -223,7 +239,22 @@ impl GuiApp {
         a
     }
 
+    fn save_color_file(&mut self) {
+        let c = ac_config::ColorSettings {
+            brightness: self.brightness,
+            contrast: self.contrast,
+            saturation: self.saturation,
+            gamma: self.gamma,
+            sharpen: self.sharpen,
+        };
+        if let Err(e) = c.save(&ac_config::color_config_path()) {
+            self.status = format!("Color: {e}");
+        }
+    }
+
     fn spawn_child(&mut self, bench_seconds: u64) {
+        // Persist current colour so the child picks it up live from the start.
+        self.save_color_file();
         if self.child.is_some() {
             self.status = "Ya hay una sesión activa (desconecta primero).".into();
             return;
@@ -505,11 +536,53 @@ impl GuiApp {
             ui.checkbox(&mut self.stats_title, "Mostrar latencia en el título");
             ui.checkbox(&mut self.inject_swipes, "Bench: inyectar swipes");
             ui.label("Nitidez GPU:");
-            ui.add(egui::Slider::new(&mut self.sharpen, 0.0..=1.0).text("0=off"));
+            if ui
+                .add(egui::Slider::new(&mut self.sharpen, 0.0..=1.0).text("0=off"))
+                .changed()
+            {
+                self.save_color_file();
+            }
             ui.checkbox(&mut self.reconnect, "Reconexión automática");
             ui.checkbox(&mut self.wifi, "Wi-Fi (adb tcpip)");
             ui.checkbox(&mut self.demo, "Modo demo (sin dispositivo)");
         });
+
+        ui.heading("Color (en tiempo real)");
+        ui.label("Se aplica al instante a la ventana de espejo (sin reconectar).");
+        let mut color_changed = false;
+        egui::Grid::new("color_grid").num_columns(2).show(ui, |ui| {
+            ui.label("Brillo");
+            color_changed |= ui
+                .add(egui::Slider::new(&mut self.brightness, -0.5..=0.5))
+                .changed();
+            ui.end_row();
+            ui.label("Contraste");
+            color_changed |= ui
+                .add(egui::Slider::new(&mut self.contrast, 0.5..=1.5))
+                .changed();
+            ui.end_row();
+            ui.label("Saturación");
+            color_changed |= ui
+                .add(egui::Slider::new(&mut self.saturation, 0.0..=2.0))
+                .changed();
+            ui.end_row();
+            ui.label("Gamma");
+            color_changed |= ui
+                .add(egui::Slider::new(&mut self.gamma, 0.4..=2.2))
+                .changed();
+            ui.end_row();
+        });
+        if ui.button("Restablecer color").clicked() {
+            self.brightness = 0.0;
+            self.contrast = 1.0;
+            self.saturation = 1.0;
+            self.gamma = 1.0;
+            self.sharpen = 0.35;
+            color_changed = true;
+        }
+        if color_changed {
+            self.save_color_file();
+        }
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.record_enabled, "Grabar flujo a");
             ui.add_enabled(

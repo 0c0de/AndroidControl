@@ -31,6 +31,10 @@ pub struct App {
     sharpen: f32,
     stats_in_title: bool,
     last_title: Instant,
+    color_path: std::path::PathBuf,
+    color: ac_config::ColorSettings,
+    color_mtime: Option<std::time::SystemTime>,
+    last_color_poll: Instant,
 }
 
 pub fn run(opts: &Opts) -> Result<(), String> {
@@ -61,6 +65,27 @@ pub fn run(opts: &Opts) -> Result<(), String> {
     for w in &hotkeys.warnings {
         eprintln!("ac: hotkeys: {w}");
     }
+    // Live colour settings: file (written by ac-gui sliders) wins when it
+    // exists; otherwise the CLI values for this session.
+    let color_path = opts
+        .color_file
+        .clone()
+        .unwrap_or_else(ac_config::color_config_path);
+    let color = if color_path.exists() {
+        ac_config::ColorSettings::load(&color_path)
+    } else {
+        ac_config::ColorSettings {
+            brightness: opts.brightness,
+            contrast: opts.contrast,
+            saturation: opts.saturation,
+            gamma: opts.gamma,
+            sharpen: opts.sharpen,
+        }
+        .clamped()
+    };
+    let color_mtime = std::fs::metadata(&color_path)
+        .and_then(|m| m.modified())
+        .ok();
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
@@ -77,9 +102,13 @@ pub fn run(opts: &Opts) -> Result<(), String> {
         last_stats: Instant::now(),
         hotkeys,
         last_frame_dims: (0, 0),
-        sharpen: opts.sharpen,
+        sharpen: color.sharpen,
         stats_in_title: opts.stats,
         last_title: Instant::now(),
+        color_path,
+        color,
+        color_mtime,
+        last_color_poll: Instant::now(),
     };
     let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
     app.pipeline.shutdown();
@@ -308,6 +337,12 @@ impl ApplicationHandler for App {
         match Gpu::new(window.clone()) {
             Ok(mut g) => {
                 g.set_sharpen(self.sharpen);
+                g.set_color(
+                    self.color.brightness,
+                    self.color.contrast,
+                    self.color.saturation,
+                    self.color.gamma,
+                );
                 self.gpu = Some(g);
             }
             Err(e) => {
@@ -447,6 +482,24 @@ impl ApplicationHandler for App {
         if let Some(w) = &self.window {
             if self.pipeline.slot.has() {
                 w.request_redraw();
+            }
+        }
+        // Live colour updates written by ac-gui (polled by mtime).
+        if self.last_color_poll.elapsed() >= Duration::from_millis(200) {
+            self.last_color_poll = Instant::now();
+            if let Ok(m) = std::fs::metadata(&self.color_path) {
+                if let Ok(mtime) = m.modified() {
+                    if self.color_mtime != Some(mtime) {
+                        self.color_mtime = Some(mtime);
+                        let c = ac_config::ColorSettings::load(&self.color_path);
+                        self.color = c;
+                        self.sharpen = c.sharpen;
+                        if let Some(g) = &mut self.gpu {
+                            g.set_sharpen(c.sharpen);
+                            g.set_color(c.brightness, c.contrast, c.saturation, c.gamma);
+                        }
+                    }
+                }
             }
         }
         if self.stats_in_title

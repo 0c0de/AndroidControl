@@ -230,6 +230,9 @@ struct GuiApp {
     child: Option<Child>,
     log: Vec<String>,
     log_rx: mpsc::Receiver<String>,
+    /// Height of the log panel in px (custom drag handle; egui's built-in
+    /// panel resizer kept resetting it to the default).
+    log_height: f32,
 }
 
 impl GuiApp {
@@ -285,6 +288,7 @@ impl GuiApp {
             child: None,
             log: Vec::new(),
             log_rx,
+            log_height: 110.0,
         };
         app.refresh_devices();
         app
@@ -678,11 +682,27 @@ impl GuiApp {
             ui.horizontal(|ui| {
                 ui.set_min_height(42.0);
                 ui.label("Conectar por Wi-Fi (IP):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.ip_text)
-                        .hint_text("192.168.1.50")
-                        .desired_width(170.0),
-                );
+                // Fixed-height (42 px) framed field matching the button:
+                // a bare TextEdit ignores interact_size minimum height.
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(13, 14, 18))
+                    .rounding(egui::Rounding::same(10.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 0.0))
+                    .show(ui, |ui| {
+                        ui.set_height(42.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(170.0, 42.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.ip_text)
+                                        .hint_text("192.168.1.50")
+                                        .frame(false)
+                                        .desired_width(170.0),
+                                );
+                            },
+                        );
+                    });
                 if ui
                     .add(
                         egui::Button::new(egui::RichText::new("Conectar por IP").size(16.0))
@@ -1034,9 +1054,11 @@ impl eframe::App for GuiApp {
             }
         }
 
+        // Log panel with a custom drag handle on its top edge (egui's
+        // built-in panel resizer kept resetting to the default height).
         egui::TopBottomPanel::bottom("log_panel")
-            .resizable(true)
-            .default_height(110.0)
+            .resizable(false)
+            .exact_height(self.log_height)
             .frame(
                 egui::Frame::none()
                     .fill(egui::Color32::from_rgb(13, 14, 18))
@@ -1056,6 +1078,29 @@ impl eframe::App for GuiApp {
                             ui.monospace(line);
                         }
                     });
+            });
+        // Drag handle strip sitting on top of the log panel.
+        egui::TopBottomPanel::bottom("log_resize_handle")
+            .resizable(false)
+            .exact_height(10.0)
+            .frame(egui::Frame::none())
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                let resp = ui.interact(rect, ui.id().with("log_resize"), egui::Sense::drag());
+                if resp.hovered() || resp.dragged() {
+                    ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+                if resp.dragged() {
+                    self.log_height = (self.log_height - resp.drag_delta().y).clamp(50.0, 600.0);
+                }
+                // Grip line in the middle of the strip.
+                let c = rect.center();
+                let w = (rect.width() * 0.12).min(120.0);
+                ui.painter().hline(
+                    c.x - w / 2.0..=c.x + w / 2.0,
+                    c.y,
+                    egui::Stroke::new(2.0f32, CARD_BORDER),
+                );
             });
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {

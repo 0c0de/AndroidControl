@@ -57,11 +57,16 @@ impl Pipeline {
     }
 
     fn note_recv(&self, pts_ns: i64, recv_local_ns: u64) {
-        let mut m = self.recv_times.lock().unwrap();
-        if m.len() > 4096 {
-            m.clear();
+        // Lock ordering rule: never hold recv_times while locking stats
+        // (note_present takes them in the opposite order — AB-BA deadlock
+        // verified on a real device at 60 fps).
+        {
+            let mut m = self.recv_times.lock().unwrap();
+            if m.len() > 4096 {
+                m.clear();
+            }
+            m.insert(pts_ns, recv_local_ns);
         }
-        m.insert(pts_ns, recv_local_ns);
         if let Some(off) = *self.clock_offset_ns.lock().unwrap() {
             let ms = ((recv_local_ns as i64 + off) - pts_ns) as f64 / 1e6;
             self.stats.lock().unwrap().capture_to_recv_ms.push(ms);
@@ -84,11 +89,13 @@ impl Pipeline {
     /// Called by the UI when a decoded frame is presented.
     pub fn note_present(&self, frame: &DecodedFrame) {
         let now = local_now_ns();
+        // Take recv_times BEFORE stats (see note_recv lock-order rule).
+        let recv = self.recv_times.lock().unwrap().get(&frame.pts_ns).copied();
+        let off = *self.clock_offset_ns.lock().unwrap();
         let mut st = self.stats.lock().unwrap();
         st.decoded_to_present_ms
             .push((now - frame.decoded_local_ns) as f64 / 1e6);
-        let recv = self.recv_times.lock().unwrap().get(&frame.pts_ns).copied();
-        if let (Some(recv_ns), Some(off)) = (recv, *self.clock_offset_ns.lock().unwrap()) {
+        if let (Some(recv_ns), Some(off)) = (recv, off) {
             st.recv_to_decoded_ms
                 .push((frame.decoded_local_ns - recv_ns) as f64 / 1e6);
             st.end_to_end_ms
@@ -102,7 +109,9 @@ impl Pipeline {
     pub fn shutdown(&self) {
         if let Some(mut c) = self.server_child.lock().unwrap().take() {
             let _ = c.kill();
-            let _ = c.wait();
+            // No wait(): if the child ignores termination we must not hang
+            // shutdown (verified hang on a real device). Dropping the
+            // handle reaps it eventually; adb shell death ends the server.
         }
     }
 

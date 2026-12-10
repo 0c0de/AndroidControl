@@ -4,6 +4,20 @@ use ac_adb::Adb;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+/// Candidate dex locations: `server/build/ac-server.dex` under each base
+/// directory and every ancestor of it. This makes the lookup work whether
+/// the binary runs from `target/debug`, `target/release`, the project root,
+/// or as a copied child of ac-gui from any working directory.
+pub fn dex_candidates(bases: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for base in bases {
+        for anc in base.ancestors() {
+            out.push(anc.join("server").join("build").join("ac-server.dex"));
+        }
+    }
+    out
+}
+
 pub fn find_server_dex(explicit: Option<&Path>) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(p) = explicit {
@@ -13,12 +27,16 @@ pub fn find_server_dex(explicit: Option<&Path>) -> Result<PathBuf, String> {
         candidates.push(PathBuf::from(p));
     }
     candidates.push(PathBuf::from("server/build/ac-server.dex"));
+    let mut bases: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        bases.push(cwd);
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("server/build/ac-server.dex"));
-            candidates.push(dir.join("../server/build/ac-server.dex"));
+            bases.push(dir.to_path_buf());
         }
     }
+    candidates.extend(dex_candidates(&bases));
     for c in &candidates {
         if c.exists() {
             return Ok(c.clone());
@@ -58,11 +76,30 @@ pub fn deploy_and_launch(
     );
     let child = Command::new(&adb.exe)
         .args(["-s", serial, "shell", &cmd])
-        .stdin(Stdio::null())
+        // stdin must stay OPEN (piped, held by the Child): with Stdio::null
+        // some adbd versions (verified: ColorOS/Android 16) terminate the
+        // shell session — and the server with it — as soon as stdin EOFs.
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
         .map_err(|e| format!("spawn adb server: {e}"))?;
     std::thread::sleep(std::time::Duration::from_millis(400));
     Ok(child)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidates_walk_ancestors() {
+        let bases = vec![PathBuf::from("/proj/target/debug")];
+        let c = dex_candidates(&bases);
+        assert!(c.contains(&PathBuf::from("/proj/server/build/ac-server.dex")));
+        assert!(c.contains(&PathBuf::from("/proj/target/server/build/ac-server.dex")));
+        assert!(c.contains(&PathBuf::from(
+            "/proj/target/debug/server/build/ac-server.dex"
+        )));
+    }
 }

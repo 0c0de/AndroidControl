@@ -47,6 +47,19 @@ Rust 1.100, JDK 23, SDK Android 35, ffmpeg con dxva2/d3d11va, emulador
 - [x] Verificado: GUI renderiza (captura de pantalla), espejo demo sigue a
       59 fps tras el refactor, release 7,8 MB.
 
+## Tercera sesión — dispositivo real del usuario (CPH2609, Android 16/API 36, Wi-Fi)
+- [x] Bug de rutas: `ac-server.dex` no se encontraba al lanzar desde la GUI
+      (cwd y carpeta del exe distintos). Fix: búsqueda por ancestros en el
+      cliente + la GUI pasa `--server-dex` explícito y avisa si falta.
+- [x] Bug stdin: el servidor moría al instante en ColorOS si el `adb shell`
+      hijo tenía stdin cerrado (EOF). Fix: stdin pipe retenido por el Child.
+- [x] Deadlock AB-BA entre `recv_times` y `stats` a 60 fps reales: el bench
+      se quedaba colgado. Fix: orden de locks único + shutdown sin wait.
+- [x] Verificado en el móvil: bench 10 s → 347 recibidos / 340 presentados,
+      HW decode, captura→recepción p50 10 ms, extremo a extremo p50 74 ms.
+      (Con la pantalla apagada la conexión puede fallar al instante: despertar
+      el móvil antes de conectar.)
+
 ## En curso / siguiente
 - Comparativa contra scrcpy en dispositivo físico (mismo bench).
 - Reducir recv→decodificado alimentando libavcodec por paquetes (sin parser

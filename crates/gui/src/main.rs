@@ -51,6 +51,35 @@ fn find_mirror_exe() -> Option<PathBuf> {
     candidates.into_iter().find(|c| c.exists())
 }
 
+/// Locate ac-server.dex by walking ancestors of the GUI exe dir and cwd
+/// (mirrors the client's own search; passed explicitly to the child).
+fn find_server_dex() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("AC_SERVER_DEX") {
+        let pb = PathBuf::from(p);
+        if pb.exists() {
+            return Some(pb);
+        }
+    }
+    let mut bases: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        bases.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            bases.push(dir.to_path_buf());
+        }
+    }
+    for base in &bases {
+        for anc in base.ancestors() {
+            let c = anc.join("server").join("build").join("ac-server.dex");
+            if c.exists() {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
 struct GuiApp {
     devices: Vec<Device>,
     dev_rx: Option<mpsc::Receiver<Vec<Device>>>,
@@ -156,6 +185,11 @@ impl GuiApp {
         a.push(format!("--bitrate={}", self.bitrate_mbps * 1_000_000));
         a.push(format!("--video-codec={}", CODECS[self.codec_idx]));
         a.push(format!("--port={}", self.port));
+        if !self.demo {
+            if let Some(dex) = find_server_dex() {
+                a.push(format!("--server-dex={}", dex.display()));
+            }
+        }
         if !self.hw_decode {
             a.push("--no-hw-decode".into());
         }
@@ -178,6 +212,13 @@ impl GuiApp {
         }
         if !self.demo && self.selected.is_none() {
             self.status = "Selecciona un dispositivo o activa el modo demo.".into();
+            return;
+        }
+        if !self.demo && find_server_dex().is_none() {
+            self.status = "No se encuentra ac-server.dex. Constrúyelo con \
+                scripts/build-server.ps1 en la raíz del proyecto (o define AC_SERVER_DEX)."
+                .into();
+            self.push_log("ac-gui: falta ac-server.dex; abortando conexión".into());
             return;
         }
         let exe = match find_mirror_exe() {

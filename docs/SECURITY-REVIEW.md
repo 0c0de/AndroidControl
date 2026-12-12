@@ -26,9 +26,13 @@ La app es en general defensiva: el protocolo acota longitudes antes de asignar, 
 
 La ruta de buffer lineal sí comprueba `len` (mf.rs:480, 508-519) — usar el mismo criterio ahí: validar `desc.Width/Height` y `pitch >= w` contra el tamaño real antes de copiar, y fallar el frame si no cuadran.
 
+**Corregido**: la ruta DXGI exige `desc.Width/Height >= config` y `RowPitch >= desc.Width` antes de copiar (y descarta el frame si no cuadra); la ruta MF2D exige `pitch >= config.width` (lo que también rechaza pitches negativos) y que `GetMaxLength()` cubra `pitch * (h + h/2)`. Verificado con bench demo (207/207 frames, ruta software MF); la ruta HW/DXGI no es ejercitable en la máquina de desarrollo.
+
 ### F2 — Dimensiones remotas sin acotar (Media-baja, panic/OOM DoS)
 
 `decode_video_config` (`crates/protocol/src/lib.rs:304-321`) acepta cualquier `u16` (incluido 0 y 65535). Esas dimensiones alimentan asignaciones sin comprobar: `PixelFormat::frame_size` (`crates/video/src/lib.rs:146-151`; NV12 máx. ≈6,4 GB, RGBA ≈17 GB), `vec![0u8; …]` en mf.rs:378 y `rgba_to_nv12` (gpu.rs:102). Un dispositivo/servidor rogue (relevante en modo `--host`/`--wifi` contra IPs arbitrarias) puede pedir 65535×65535 y tumbar el PC por OOM/abort al primer frame. Recomendación: validar en `decode_video_config` o al crear el decodificador (p. ej. 1..=7680 × 1..=4320, pares) y rechazar el resto.
+
+**Corregido**: `decode_video_config` rechaza dimensiones 0, >8192 por lado o >33,2 Mpx (8K) con el nuevo `ProtocolError::InvalidDimensions` (con tests); `MfDecoder::create` repite la validación como defensa en profundidad antes de crear recursos.
 
 ### F3 — Cascada de panics por mutex envenenado (Baja, panic-DoS)
 

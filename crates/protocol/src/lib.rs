@@ -8,6 +8,13 @@ use std::io::{self, Read, Write};
 
 pub const PROTOCOL_VERSION: u8 = 2;
 pub const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
+/// Bounds for device-announced capture dimensions. The config comes from the
+/// *device*, i.e. untrusted input in the threat model: without a cap a rogue
+/// server can announce 65535x65535 and force multi-GB frame allocations on
+/// the PC (see docs/SECURITY-REVIEW.md, F2). 7680x4320 (8K) is far above any
+/// real phone/TV panel, per-dimension cap covers portrait and landscape.
+pub const MAX_DIMENSION: u32 = 8192;
+pub const MAX_PIXELS: u32 = 7680 * 4320;
 
 pub const KIND_VIDEO_CONFIG: u8 = 0x01;
 pub const KIND_VIDEO_FRAME: u8 = 0x02;
@@ -155,6 +162,7 @@ pub enum ProtocolError {
     Truncated,
     TooLarge(u32),
     InvalidCodec(u8),
+    InvalidDimensions(u16, u16),
     InvalidTouchAction(u8),
     UnknownKind(u8),
     InvalidUtf8,
@@ -168,6 +176,9 @@ impl std::fmt::Display for ProtocolError {
             ProtocolError::Truncated => write!(f, "truncated packet"),
             ProtocolError::TooLarge(n) => write!(f, "payload too large: {n}"),
             ProtocolError::InvalidCodec(c) => write!(f, "invalid codec id {c}"),
+            ProtocolError::InvalidDimensions(w, h) => {
+                write!(f, "invalid capture dimensions {w}x{h}")
+            }
             ProtocolError::InvalidTouchAction(a) => write!(f, "invalid touch action {a}"),
             ProtocolError::UnknownKind(k) => write!(f, "unknown packet kind {k:#x}"),
             ProtocolError::InvalidUtf8 => write!(f, "invalid utf-8"),
@@ -316,6 +327,10 @@ pub fn decode_video_config(payload: &[u8]) -> Result<VideoConfig, ProtocolError>
         fps: r.u16()?,
         bitrate: r.u32()?,
     };
+    let (wp, hp) = (cfg.width as u32, cfg.height as u32);
+    if wp == 0 || hp == 0 || wp > MAX_DIMENSION || hp > MAX_DIMENSION || wp * hp > MAX_PIXELS {
+        return Err(ProtocolError::InvalidDimensions(cfg.width, cfg.height));
+    }
     r.finish()?;
     Ok(cfg)
 }
@@ -669,6 +684,34 @@ mod tests {
             decode_video_config(&[9, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1]),
             Err(ProtocolError::VersionMismatch(9))
         ));
+        // Device-announced dimensions are untrusted: zero and absurd sizes
+        // must be rejected before they drive frame allocations (F2).
+        for (w, h) in [(0u16, 1080u16), (1920, 0), (65535, 65535), (8192, 8192)] {
+            let bad = encode_video_config(&VideoConfig {
+                version: PROTOCOL_VERSION,
+                codec: Codec::H264,
+                width: w,
+                height: h,
+                fps: 60,
+                bitrate: 8_000_000,
+            });
+            assert!(matches!(
+                decode_video_config(&bad),
+                Err(ProtocolError::InvalidDimensions(..))
+            ));
+        }
+        // 8K landscape (and the same total pixels in portrait) still passes.
+        for (w, h) in [(7680u16, 4320u16), (4320, 7680), (1920, 1080)] {
+            let good = encode_video_config(&VideoConfig {
+                version: PROTOCOL_VERSION,
+                codec: Codec::H264,
+                width: w,
+                height: h,
+                fps: 60,
+                bitrate: 8_000_000,
+            });
+            assert!(decode_video_config(&good).is_ok());
+        }
         assert!(matches!(
             decode_control(KIND_TOUCH, &[9, 0, 0]),
             Err(ProtocolError::InvalidTouchAction(9))

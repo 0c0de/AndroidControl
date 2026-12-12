@@ -9,7 +9,7 @@
 //! invariants relied on are stated at each site.
 
 use crate::{DecodedFrame, FrameSink, Packet, PacketDecoder, PixelFormat};
-use ac_protocol::{Codec, VideoConfig};
+use ac_protocol::{Codec, VideoConfig, MAX_DIMENSION, MAX_PIXELS};
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::ptr::null_mut;
@@ -211,6 +211,16 @@ impl MfDecoder {
         sink: Arc<dyn FrameSink>,
     ) -> Result<(Self, String), String> {
         let (width, height) = (cfg.width as u32, cfg.height as u32);
+        // Defence in depth (the protocol layer already rejects these): never
+        // let device-announced dimensions drive unbounded allocations.
+        if width == 0
+            || height == 0
+            || width > MAX_DIMENSION
+            || height > MAX_DIMENSION
+            || width * height > MAX_PIXELS
+        {
+            return Err(format!("invalid capture size {width}x{height}"));
+        }
         let (mft, name) = find_decoder(subtype(cfg.codec), hardware)?;
 
         let mut device_manager = None;
@@ -410,6 +420,17 @@ impl MfDecoder {
                     desc.Format.0
                 ));
             }
+            // F1: the copies below use the *config* size (w x h) for rows and
+            // row width, so the decoder's actual texture must be at least
+            // that large in both dimensions (padding above it is fine and
+            // skipped via the pitch); anything smaller would read past the
+            // mapped staging texture.
+            let (dw, dh) = (desc.Width as usize, desc.Height as usize);
+            if dw < w || dh < h {
+                return Err(format!(
+                    "decoder output {dw}x{dh} smaller than config {w}x{h}"
+                ));
+            }
             self.ensure_staging(desc.Width, desc.Height)?;
             let context = self.context.as_ref().ok_or("no D3D11 context")?;
             let staging = self.staging.as_ref().ok_or("no staging texture")?;
@@ -429,6 +450,16 @@ impl MfDecoder {
                     return Err("Map returned a null pointer".into());
                 }
                 let pitch = mapped.RowPitch as isize;
+                // RowPitch must cover a full source row; with dw >= w checked
+                // above and pitch >= dw, every copied byte is inside the
+                // mapped texture (Y: pitch*h, UV: pitch*(dh + h/2) total).
+                if mapped.RowPitch < desc.Width {
+                    context.Unmap(staging, 0);
+                    return Err(format!(
+                        "staging RowPitch {} smaller than decoder width {dw}",
+                        mapped.RowPitch
+                    ));
+                }
                 let base = mapped.pData as *const u8;
                 copy_plane(&mut out[..w * h], base, pitch, w, h);
                 copy_plane(
@@ -454,16 +485,37 @@ impl MfDecoder {
                 let mut pitch: i32 = 0;
                 b2.Lock2D(&mut scanline0, &mut pitch)
                     .map_err(|e| format!("Lock2D: {e}"))?;
-                copy_plane(&mut out[..w * h], scanline0, pitch as isize, w, h);
-                // In NV12 the UV plane starts right after the last Y row.
-                copy_plane(
-                    &mut out[w * h..],
-                    scanline0.offset(pitch as isize * h as isize),
-                    pitch as isize,
-                    w,
-                    h / 2,
-                );
+                // F1: validate the *actual* buffer geometry before copying
+                // with the config size: pitch must cover a full frame row
+                // (this also rejects negative pitches) and the buffer must
+                // be at least pitch * (h + h/2) bytes, which bounds the
+                // last copied byte at pitch*(h + h/2 - 1) + w <= that size.
+                let max_len = buffer.GetMaxLength().unwrap_or(0) as usize;
+                let checked = (|| -> Result<(), String> {
+                    if pitch < w as i32 {
+                        return Err(format!(
+                            "buffer pitch {pitch} smaller than config width {w}"
+                        ));
+                    }
+                    let need = pitch as usize * (h + h / 2);
+                    if max_len != 0 && max_len < need {
+                        return Err(format!(
+                            "buffer too small for {w}x{h} at pitch {pitch}: {max_len} < {need} bytes"
+                        ));
+                    }
+                    copy_plane(&mut out[..w * h], scanline0, pitch as isize, w, h);
+                    // In NV12 the UV plane starts right after the last Y row.
+                    copy_plane(
+                        &mut out[w * h..],
+                        scanline0.offset(pitch as isize * h as isize),
+                        pitch as isize,
+                        w,
+                        h / 2,
+                    );
+                    Ok(())
+                })();
                 b2.Unlock2D().map_err(|e| format!("Unlock2D: {e}"))?;
+                checked?;
             }
             return Ok(out);
         }

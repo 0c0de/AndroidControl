@@ -1,6 +1,6 @@
-# ac — Ver y controlar Android desde el PC
+# Android Control — Ver y controlar Android desde el PC
 
-**ac** es un programa para Windows que muestra la pantalla de tu móvil
+**Android Control** es un programa para Windows que muestra la pantalla de tu móvil
 Android en el ordenador y te permite controlarlo desde ahí, con el ratón
 y el teclado, como si lo tuvieras en la mano. Es parecido a scrcpy.
 
@@ -88,11 +88,11 @@ Al terminar tendrás los ejecutables en `target\release\`:
 ### Instalador para Windows
 
 Si no quieres compilar, puedes generar (o usar) el instalador
-`dist\ac-0.1.0-setup.exe`:
+`dist\android-control-0.1.0-setup.exe`:
 
 - Se instala **sin pedir permisos de administrador**, en
-  `%LocalAppData%\Programs\ac`, y crea accesos en el menú Inicio
-  («ac — Panel gráfico» y «ac — Espejo») y, si lo marcas, en el
+  `%LocalAppData%\Programs\Android Control`, y crea accesos en el menú Inicio
+  («Panel gráfico» y «Espejo», dentro de la carpeta «Android Control») y, si lo marcas, en el
   escritorio. Se puede desinstalar desde «Aplicaciones» de Windows.
 - Incluye `ac-gui.exe`, `ac.exe`, el servidor temporal para el móvil
   (`ac-server.dex`) y `adb.exe` cuando está disponible al generarlo.
@@ -183,7 +183,7 @@ android-control/
 ├── xtask/                   # `cargo build-installer`: compila + genera el instalador
 ├── scripts/
 │   ├── build-server.ps1     # Compila la parte del móvil (ac-server.dex)
-│   └── build-installer.ps1  # Genera dist\ac-<versión>-setup.exe (con adb)
+│   └── build-installer.ps1  # Genera dist\android-control-<versión>-setup.exe (con adb)
 ├── installer/
 │   └── ac.iss               # Definición del instalador de Windows (Inno Setup)
 └── docs/                    # Arquitectura, progreso y notas técnicas

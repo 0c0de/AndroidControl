@@ -1,4 +1,4 @@
-ac — Ver y controlar Android desde el PC
+Android Control — Ver y controlar Android desde el PC
 ==========================================
 
 QUÉ SE INSTALA
@@ -18,7 +18,7 @@ QUÉ NECESITAS PARA USARLO
   convertir grabaciones a MP4).
 
 DESPUÉS DE INSTALAR
-Abre «ac — Panel gráfico» desde el menú Inicio: elige el dispositivo,
+Abre «Android Control · Panel gráfico» desde el menú Inicio: elige el dispositivo,
 el tipo de equipo (móvil/TV) y la calidad, y pulsa Conectar.
 
 Sin móvil, para probar el programa:  ac.exe --demo

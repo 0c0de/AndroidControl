@@ -158,7 +158,7 @@ impl HotkeyConfig {
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        let mut out = String::from("# ac — atajos de teclado (editado desde el panel GUI)\n# formato: accion=Modificador+Tecla\n");
+        let mut out = String::from("# Android Control — atajos de teclado (editado desde el panel GUI)\n# formato: accion=Modificador+Tecla\n");
         for (id, _, _) in ACTIONS {
             if let Some(b) = self.bindings.get(*id) {
                 out.push_str(&format!("{id}={b}\n"));
@@ -261,7 +261,7 @@ impl ColorSettings {
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         let c = self.clamped();
         let out = format!(
-            "# ac — color en tiempo real (editado desde ac-gui)\nbrightness={}\ncontrast={}\nsaturation={}\ngamma={}\nsharpen={}\n",
+            "# Android Control — color en tiempo real (editado desde el panel)\nbrightness={}\ncontrast={}\nsaturation={}\ngamma={}\nsharpen={}\n",
             c.brightness, c.contrast, c.saturation, c.gamma, c.sharpen
         );
         std::fs::write(path, out).map_err(|e| format!("guardar {}: {e}", path.display()))

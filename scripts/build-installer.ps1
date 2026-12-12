@@ -1,4 +1,4 @@
-# Builds dist\ac-<Version>-setup.exe (Inno Setup installer for Windows).
+# Builds dist\android-control-<Version>-setup.exe (Inno Setup installer for Windows).
 # This is what `cargo build-installer` runs (alias in .cargo/config.toml):
 # it compiles the program AND creates the installer, with adb included.
 #
@@ -119,7 +119,7 @@ Write-Host "== Compilando instalador con $iscc =="
 & $iscc "/DMyAppVersion=$Version" $iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 
-$setup = Join-Path $root "dist\ac-$Version-setup.exe"
+$setup = Join-Path $root "dist\android-control-$Version-setup.exe"
 if (-not (Test-Path $setup)) { throw "No se generó $setup" }
 $item = Get-Item $setup
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash

@@ -3,7 +3,7 @@
 #   cargo build-installer
 #
 # Compila el programa (ac.exe + ac-gui.exe en release y ac-server.dex) y
-# genera el instalador dist\ac-<version>-setup.exe con adb incluido:
+# genera el instalador dist\android-control-<version>-setup.exe con adb incluido:
 # el alias ejecuta el binario `xtask`, que a su vez lanza
 # scripts\build-installer.ps1 (donde vive toda la lógica).
 # Acepta los parámetros del script, p. ej.:

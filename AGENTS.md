@@ -7,7 +7,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 powershell -ExecutionPolicy Bypass -File scripts\build-server.ps1   # genera server/build/ac-server.dex
 cargo build --release -p ac-app
-cargo build-installer           # compila todo + instalador dist\ac-<ver>-setup.exe con adb (alias .cargo/config.toml -> xtask -> scripts\build-installer.ps1; requiere Inno Setup 6)
+cargo build-installer           # compila todo + instalador dist\android-control-<ver>-setup.exe con adb (alias .cargo/config.toml -> xtask -> scripts\build-installer.ps1; requiere Inno Setup 6)
 
 # Uso (con dispositivo/emulador conectado y autorizado en adb)
 target\release\ac-gui.exe                  # panel gráfico separado (dispositivos, opciones, hotkeys)

@@ -320,7 +320,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = WindowAttributes::default()
-            .with_title("ac — Android mirror")
+            .with_title("Android Control")
             .with_inner_size(winit::dpi::Size::Logical(winit::dpi::LogicalSize::new(
                 400.0, 800.0,
             )));
@@ -510,7 +510,7 @@ impl ApplicationHandler for App {
             let st = self.pipeline.stats_snapshot();
             if let Some(w) = &self.window {
                 w.set_title(&format!(
-                    "ac — captura→pantalla p50 {:.0}ms · toque→imagen p50 {:.0}ms · {}",
+                    "Android Control — captura→pantalla p50 {:.0}ms · toque→imagen p50 {:.0}ms · {}",
                     st.end_to_end_ms.p50(),
                     st.input_lag_ms.p50(),
                     self.pipeline.backend_name.lock().unwrap()

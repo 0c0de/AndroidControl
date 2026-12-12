@@ -68,7 +68,7 @@ impl Default for Opts {
 }
 
 pub fn usage() -> &'static str {
-    "ac - Android screen mirror & control\n\
+    "Android Control - Android screen mirror & control\n\
      \nUSAGE:\n  ac [OPTIONS]\n\n\
      --serial S/-s S      device serial (default: the only authorized device)\n\
      --max-size N         max capture dimension, 0=source size (default 1920)\n\

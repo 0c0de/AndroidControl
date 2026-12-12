@@ -1,4 +1,4 @@
-//! ac — view & control an Android device from the PC (scrcpy-style, original
+//! Android Control — view & control an Android device from the PC (scrcpy-style, original
 //! implementation). See README.md / docs/ARCHITECTURE.md.
 
 mod bench;

@@ -1,4 +1,4 @@
-//! ac-gui — standalone control panel (egui): devices, video/latency
+//! Android Control panel — standalone control panel (egui): devices, video/latency
 //! options, quality presets, hotkey editor with key capture,
 //! connect/disconnect and live log. It launches the `ac` mirror binary
 //! as a child process (found next to this executable, see find_mirror_exe).
@@ -129,7 +129,7 @@ fn main() -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1020.0, 860.0])
-            .with_title("ac-gui — panel de control"),
+            .with_title("Android Control — panel de control"),
         ..Default::default()
     };
     match eframe::run_native(
@@ -608,7 +608,7 @@ impl GuiApp {
     fn ui_body(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("ac — controla tu móvil, tablet o TV desde el PC")
+                egui::RichText::new("Android Control — controla tu móvil, tablet o TV desde el PC")
                     .size(24.0)
                     .strong()
                     .color(INK),

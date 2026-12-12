@@ -27,6 +27,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+SetupIconFile=..\img\icons\icon.ico
 OutputDir=..\dist
 OutputBaseFilename=android-control-{#MyAppVersion}-setup
 Compression=lzma2

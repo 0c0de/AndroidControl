@@ -7,6 +7,9 @@ edition = "2021"
 name = "ac-gui"
 path = "src/main.rs"
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [dependencies]
 ac-adb = { path = "../adb" }
 ac-config = { path = "../config" }

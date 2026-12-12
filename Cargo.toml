@@ -8,6 +8,7 @@ members = [
     "crates/config",
     "crates/app",
     "crates/gui",
+    "xtask",
 ]
 
 [profile.release]

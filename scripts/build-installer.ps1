@@ -1,10 +1,13 @@
 # Builds dist\ac-<Version>-setup.exe (Inno Setup installer for Windows).
+# This is what `cargo build-installer` runs (alias in .cargo/config.toml):
+# it compiles the program AND creates the installer, with adb included.
 #
 # Usage:
+#   cargo build-installer                               # compile + installer (adb included)
 #   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 #   scripts\build-installer.ps1 -Version 0.2.0          # custom version
 #   scripts\build-installer.ps1 -SkipBuild              # reuse existing exes/dex
-#   scripts\build-installer.ps1 -NoAdb                  # do not bundle adb.exe
+#   scripts\build-installer.ps1 -NoAdb                  # do not bundle adb.exe (not default)
 #
 # Requires Inno Setup 6 (ISCC.exe):  winget install --id JRSoftware.InnoSetup -e
 param(
@@ -49,24 +52,52 @@ Copy-Item $dex (Join-Path $staging 'server\build')
 $readme = Join-Path $root 'README.md'
 if (Test-Path $readme) { Copy-Item $readme $staging }
 
-# Bundle adb (exe + DLLs) next to the binaries when available: the app finds
-# it in its own directory / via PATH, and the SDK need not be installed.
+# Bundle adb (exe + DLLs) next to the binaries: the app finds it in its own
+# directory / via PATH, and the SDK need not be installed on the target PC.
+# adb is REQUIRED unless -NoAdb: local copy first, official download last.
 if (-not $NoAdb) {
     $adbDir = $null
+    $adbSource = $null
     $adbCmd = Get-Command adb -ErrorAction SilentlyContinue
-    if ($adbCmd) { $adbDir = Split-Path -Parent $adbCmd.Source }
-    else {
-        $cand = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools'
-        if (Test-Path (Join-Path $cand 'adb.exe')) { $adbDir = $cand }
-    }
-    if ($adbDir) {
-        foreach ($n in @('adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll')) {
-            $src = Join-Path $adbDir $n
-            if (Test-Path $src) { Copy-Item $src $staging; Write-Host "adb integrado: $n" }
+    if ($adbCmd) { $adbDir = Split-Path -Parent $adbCmd.Source; $adbSource = 'PATH' }
+    if (-not $adbDir) {
+        foreach ($var in @('ANDROID_SDK_ROOT', 'ANDROID_HOME')) {
+            $sdkRoot = [Environment]::GetEnvironmentVariable($var)
+            if ($sdkRoot) {
+                $cand = Join-Path $sdkRoot 'platform-tools'
+                if (Test-Path (Join-Path $cand 'adb.exe')) { $adbDir = $cand; $adbSource = $var; break }
+            }
         }
-    } else {
-        Write-Warning 'adb no encontrado: el instalador NO lo incluirá (habrá que instalar platform-tools).'
     }
+    if (-not $adbDir) {
+        $cand = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools'
+        if (Test-Path (Join-Path $cand 'adb.exe')) { $adbDir = $cand; $adbSource = 'platform-tools local' }
+    }
+    if (-not $adbDir) {
+        # Download Google's official platform-tools (cached under target\).
+        $cache = Join-Path $root 'target\platform-tools-cache'
+        $cachedExe = Join-Path $cache 'platform-tools\adb.exe'
+        if (-not (Test-Path $cachedExe)) {
+            New-Item -ItemType Directory -Force -Path $cache | Out-Null
+            $zip = Join-Path $cache 'platform-tools-latest-windows.zip'
+            Write-Host 'adb no encontrado: descargando platform-tools oficial de Google...'
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip' -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath $cache -Force
+        }
+        if (Test-Path $cachedExe) {
+            $adbDir = Split-Path -Parent $cachedExe; $adbSource = 'descarga oficial (cache)'
+        }
+    }
+    if (-not $adbDir) {
+        throw 'adb no disponible (ni local ni en descarga). Instala platform-tools o usa -NoAdb.'
+    }
+    foreach ($n in @('adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll')) {
+        $src = Join-Path $adbDir $n
+        if (Test-Path $src) { Copy-Item $src $staging }
+        elseif ($n -eq 'adb.exe') { throw "Falta adb.exe en $adbDir" }
+    }
+    Write-Host "adb integrado ($adbSource): adb.exe + AdbWinApi.dll + AdbWinUsbApi.dll"
 }
 
 # 3) Locate Inno Setup's compiler.

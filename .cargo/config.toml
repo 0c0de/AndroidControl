@@ -1,0 +1,19 @@
+# Alias de Cargo del proyecto.
+#
+#   cargo build-installer
+#
+# Compila el programa (ac.exe + ac-gui.exe en release y ac-server.dex) y
+# genera el instalador dist\ac-<version>-setup.exe con adb incluido:
+# el alias ejecuta el binario `xtask`, que a su vez lanza
+# scripts\build-installer.ps1 (donde vive toda la lógica).
+# Acepta los parámetros del script, p. ej.:
+#   cargo build-installer -Version 0.2.0
+#   cargo build-installer -SkipBuild
+#   cargo xtask dist        (equivalente)
+#
+# Nota: `cargo build --release` a secas sigue compilando solo los binarios
+# (desarrollo rápido); el instalador se genera con este alias a propósito,
+# para que un `cargo build` normal no dependa de Inno Setup ni de la red
+# (Cargo no ofrece hook post-compilación).
+[alias]
+build-installer = ["run", "-p", "xtask", "--"]

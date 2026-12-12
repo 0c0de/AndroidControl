@@ -98,16 +98,22 @@ Si no quieres compilar, puedes generar (o usar) el instalador
   (`ac-server.dex`) y `adb.exe` cuando está disponible al generarlo.
 - El móvil sigue necesitando la depuración USB activada (ver arriba).
 
-Para regenerar el instalador (compila todo y lo empaqueta con
-[Inno Setup](https://jrsoftware.org/isinfo.php); si no lo tienes,
-`winget install --id JRSoftware.InnoSetup -e`):
+Para compilar el programa **y** generar el instalador de una vez (con
+`adb` incluido; si no está en el PC, se descarga el paquete oficial de
+Google), desde la raíz del proyecto:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
-# opciones: -Version 0.2.0  |  -SkipBuild (reusar binarios)  |  -NoAdb
+cargo build-installer
+# opciones del script: -Version 0.2.0  |  -SkipBuild (reusar binarios)
 ```
 
-La definición del instalador está en `installer\ac.iss`.
+Equivale a ejecutar a mano `scripts\build-installer.ps1`. Requiere
+[Inno Setup](https://jrsoftware.org/isinfo.php); si no lo tienes,
+`winget install --id JRSoftware.InnoSetup -e`. La definición del
+instalador está en `installer\ac.iss`.
+
+> `cargo build --release` a secas sigue sirviendo para compilar solo
+> los binarios durante el desarrollo, sin generar el instalador.
 
 ## Uso
 
@@ -174,9 +180,10 @@ android-control/
 ├── server/                  # El pequeño programa que corre en el móvil
 │   └── src/com/acserver/
 │       └── Main.java        # Captura la pantalla y recibe los toques
+├── xtask/                   # `cargo build-installer`: compila + genera el instalador
 ├── scripts/
 │   ├── build-server.ps1     # Compila la parte del móvil (ac-server.dex)
-│   └── build-installer.ps1  # Genera dist\ac-<versión>-setup.exe
+│   └── build-installer.ps1  # Genera dist\ac-<versión>-setup.exe (con adb)
 ├── installer/
 │   └── ac.iss               # Definición del instalador de Windows (Inno Setup)
 └── docs/                    # Arquitectura, progreso y notas técnicas

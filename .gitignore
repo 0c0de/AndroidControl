@@ -2,6 +2,7 @@ target/
 server/build/
 dist/
 installer/staging/
+.rust-review-results/
 *.raw
 rec*.h264
 bench*.txt

@@ -1,0 +1,24 @@
+ac — Ver y controlar Android desde el PC
+==========================================
+
+QUÉ SE INSTALA
+- ac-gui.exe   Panel gráfico (lo que usarás normalmente)
+- ac.exe       Ventana de espejo (también por consola)
+- server\build\ac-server.dex   Pequeño servidor temporal para el móvil
+                               (no instala ninguna app en el teléfono)
+- adb.exe      Solo si estaba disponible al compilar el instalador
+
+QUÉ NECESITAS PARA USARLO
+- Un móvil Android (o emulador) con la depuración USB activada.
+- La primera vez, conecta el móvil por USB y acepta la autorización
+  en el teléfono («Permitir depuración USB»).
+- Si el instalador no incluyó adb.exe, instala «platform-tools» del
+  SDK de Android y añade su carpeta al PATH.
+- ffmpeg es opcional en Windows (decodificador de respaldo y para
+  convertir grabaciones a MP4).
+
+DESPUÉS DE INSTALAR
+Abre «ac — Panel gráfico» desde el menú Inicio: elige el dispositivo,
+el tipo de equipo (móvil/TV) y la calidad, y pulsa Conectar.
+
+Sin móvil, para probar el programa:  ac.exe --demo

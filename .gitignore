@@ -1,5 +1,7 @@
 target/
 server/build/
+dist/
+installer/staging/
 *.raw
 rec*.h264
 bench*.txt

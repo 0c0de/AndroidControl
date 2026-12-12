@@ -1,3 +1,5 @@
+![Android Control](img/banner%20github.jpeg)
+
 # Android Control — Ver y controlar Android desde el PC
 
 **Android Control** es un programa para Windows que muestra la pantalla de tu móvil

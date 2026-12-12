@@ -32,6 +32,21 @@ pub fn find_ffmpeg() -> PathBuf {
     })
 }
 
+/// Keep console-subsystem children (`ffmpeg.exe`) from flashing a console
+/// window when spawned by the GUI-subsystem apps (which have no console of
+/// their own): Windows would otherwise allocate one per child. Redirected
+/// stdio (pipes) still works with CREATE_NO_WINDOW.
+pub(crate) fn no_console_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 /// Hardware-acceleration candidates for this OS as (hwaccel, video-filter),
 /// all producing NV12. Order matters: tried in sequence by a real-decode
 /// probe. (On this Windows/ffmpeg build, d3d11va surfaces cannot be
@@ -70,7 +85,9 @@ fn probe_one(codec: Codec, hw: &str, vf: &str) -> bool {
         Codec::H265 => "libx265",
         Codec::Av1 => "libsvtav1",
     };
-    let gen = Command::new(find_ffmpeg())
+    let mut gen_cmd = Command::new(find_ffmpeg());
+    no_console_window(&mut gen_cmd);
+    let gen = gen_cmd
         .args([
             "-v",
             "error",
@@ -93,7 +110,9 @@ fn probe_one(codec: Codec, hw: &str, vf: &str) -> bool {
     if !gen.status.success() || gen.stdout.is_empty() {
         return false;
     }
-    let mut child = match Command::new(find_ffmpeg())
+    let mut dec_cmd = Command::new(find_ffmpeg());
+    no_console_window(&mut dec_cmd);
+    let mut child = match dec_cmd
         .args([
             "-v",
             "error",
@@ -466,7 +485,9 @@ impl SyntheticSource {
         fps: u16,
         bitrate_kbps: u32,
     ) -> Result<(SyntheticRx, SyntheticSource), String> {
-        let mut child = Command::new(find_ffmpeg())
+        let mut enc_cmd = Command::new(find_ffmpeg());
+        no_console_window(&mut enc_cmd);
+        let mut child = enc_cmd
             .args([
                 "-v",
                 "error",

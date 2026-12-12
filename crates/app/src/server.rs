@@ -76,7 +76,9 @@ pub fn deploy_and_launch(
          --enc-variant={}",
         opts.max_size, opts.fps, opts.bitrate, codec, opts.keyframe_interval, opts.enc_variant
     );
-    let child = Command::new(&adb.exe)
+    let mut adb_cmd = Command::new(&adb.exe);
+    ac_adb::no_console_window(&mut adb_cmd);
+    let child = adb_cmd
         .args(["-s", serial, "shell", &cmd])
         // stdin must stay OPEN (piped, held by the Child): with Stdio::null
         // some adbd versions (verified: ColorOS/Android 16) terminate the

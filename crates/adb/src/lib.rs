@@ -47,6 +47,21 @@ impl From<std::io::Error> for AdbError {
     }
 }
 
+/// Keep console-subsystem children (`adb.exe`, `ffmpeg.exe`) from flashing a
+/// console window when spawned by the GUI-subsystem apps (which have no
+/// console of their own): Windows would otherwise allocate one per child.
+/// Redirected stdio (pipes) still works with CREATE_NO_WINDOW.
+pub fn no_console_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 pub fn find_adb() -> Result<PathBuf, AdbError> {
     let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
     let mut searched = Vec::new();
@@ -57,7 +72,9 @@ pub fn find_adb() -> Result<PathBuf, AdbError> {
         }
     }
     // PATH lookup (spawn probe is cheap and correct on all platforms)
-    if Command::new(exe)
+    let mut probe = Command::new(exe);
+    no_console_window(&mut probe);
+    if probe
         .arg("version")
         .output()
         .map(|o| o.status.success())
@@ -99,7 +116,9 @@ impl Adb {
     }
 
     pub fn run(&self, args: &[&str]) -> Result<String, AdbError> {
-        let out: Output = Command::new(&self.exe).args(args).output()?;
+        let mut cmd = Command::new(&self.exe);
+        no_console_window(&mut cmd);
+        let out: Output = cmd.args(args).output()?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {

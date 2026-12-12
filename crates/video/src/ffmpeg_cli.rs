@@ -28,6 +28,7 @@ impl FfmpegDecoder {
             None
         };
         let mut cmd = Command::new(find_ffmpeg());
+        crate::no_console_window(&mut cmd);
         // NOTE: no "-fflags nobuffer" — on this ffmpeg build it makes the
         // dxva2 decoder emit zero frames (verified empirically); small
         // probesize keeps startup latency low without that side effect.

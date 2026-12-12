@@ -3,6 +3,9 @@
 //! connect/disconnect and live log. It launches the `ac` mirror binary
 //! as a child process (found next to this executable, see find_mirror_exe).
 
+// Sin ventana de consola en Windows: solo la ventana del panel.
+#![windows_subsystem = "windows"]
+
 use ac_adb::{Adb, Device};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;

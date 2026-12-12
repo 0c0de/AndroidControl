@@ -1,6 +1,11 @@
 //! Android Control — view & control an Android device from the PC (scrcpy-style, original
 //! implementation). See README.md / docs/ARCHITECTURE.md.
 
+// Sin ventana de consola en Windows: solo la ventana de espejo. El stdout/
+// stderr siguen funcionando cuando se lanza desde una terminal o se
+// capturan por pipes (la GUI lee el log del hijo desde pipes).
+#![windows_subsystem = "windows"]
+
 mod bench;
 mod cli;
 mod gpu;
